@@ -1,0 +1,6 @@
+lifting_tracker_spec.md
+package-lock.json
+node_modules/
+dist/
+test-results/
+playwright-report/
