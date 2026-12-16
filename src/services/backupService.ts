@@ -3,6 +3,7 @@ import type { Dataset } from '../db/schema';
 import { SCHEMA_VERSION } from '../db/migrations';
 import { normalizeName, parseTemplate } from './templateParser';
 import { parseSetEntry } from './setEntryParser';
+import { parseWorkoutNote } from './workoutNote';
 export interface Backup extends Dataset {
   schemaVersion: number;
   exportedAt: string;
@@ -35,7 +36,8 @@ export function validateBackup(value: unknown): Backup {
   const b = record(value);
   if (typeof b.schemaVersion === 'number' && b.schemaVersion > SCHEMA_VERSION)
     throw new Error('This backup is from a newer LiftNote version. Update the app first.');
-  if (b.schemaVersion !== SCHEMA_VERSION) fail('unsupported schema version.');
+  if (b.schemaVersion !== 1 && b.schemaVersion !== SCHEMA_VERSION)
+    fail('unsupported schema version.');
   date(b.exportedAt);
   const names = [
     'templates',
@@ -75,7 +77,7 @@ export function validateBackup(value: unknown): Backup {
     string(e.normalizedName);
     if (!e.displayName.trim() || e.normalizedName !== normalizeName(e.displayName))
       fail('invalid exercise name.');
-    integer(e.setCount, 1, 20);
+    integer(e.setCount, 1, Number.MAX_SAFE_INTEGER);
     integer(e.orderIndex, 0, Number.MAX_SAFE_INTEGER);
     const key = `template:${e.templateId}:${e.orderIndex}`;
     if (positions.has(key)) fail('duplicate exercise position.');
@@ -102,6 +104,7 @@ export function validateBackup(value: unknown): Backup {
     if (s.templateId !== null) parent('templates', s.templateId);
     string(s.titleSnapshot);
     string(s.templateTextSnapshot);
+    if (s.noteText !== undefined) string(s.noteText);
     date(s.startedAt);
     if (s.status !== 'draft' && s.status !== 'completed') fail('invalid session status.');
     if (s.finishedAt !== null) date(s.finishedAt);
@@ -119,14 +122,17 @@ export function validateBackup(value: unknown): Backup {
       e.normalizedNameSnapshot !== normalizeName(e.displayNameSnapshot)
     )
       fail('invalid historical exercise.');
-    integer(e.plannedSetCount, 1, 20);
+    integer(e.plannedSetCount, 1, Number.MAX_SAFE_INTEGER);
     integer(e.orderIndex, 0, Number.MAX_SAFE_INTEGER);
     const key = `session:${e.sessionId}:${e.orderIndex}`;
     if (positions.has(key)) fail('duplicate exercise position.');
     positions.add(key);
   }
   for (const s of backup.sessions) {
-    const parsed = parseTemplate(s.templateTextSnapshot);
+    const parsed =
+      s.noteText === undefined
+        ? parseTemplate(s.templateTextSnapshot)
+        : parseWorkoutNote(s.noteText);
     const stored = backup.exerciseResults
       .filter((e) => e.sessionId === s.id)
       .sort((a, b) => a.orderIndex - b.orderIndex);
@@ -136,7 +142,7 @@ export function validateBackup(value: unknown): Backup {
       parsed.exercises.some(
         (e, i) =>
           e.displayName !== stored[i].displayNameSnapshot ||
-          e.setCount !== stored[i].plannedSetCount ||
+          ('setCount' in e ? e.setCount : e.plannedSetCount) !== stored[i].plannedSetCount ||
           e.orderIndex !== stored[i].orderIndex,
       )
     )
@@ -163,6 +169,27 @@ export function validateBackup(value: unknown): Backup {
     const key = `set:${s.exerciseResultId}:${s.setIndex}`;
     if (positions.has(key)) fail('duplicate set position.');
     positions.add(key);
+  }
+  for (const session of backup.sessions) {
+    if (session.noteText === undefined) continue;
+    const parsed = parseWorkoutNote(session.noteText);
+    const stored = backup.exerciseResults
+      .filter((e) => e.sessionId === session.id)
+      .sort((a, b) => a.orderIndex - b.orderIndex);
+    for (const [index, exercise] of parsed.exercises.entries()) {
+      const sets = backup.setResults
+        .filter((s) => s.exerciseResultId === stored[index].id)
+        .sort((a, b) => a.setIndex - b.setIndex);
+      if (
+        sets.length !== exercise.sets.length ||
+        sets.some(
+          (s, i) =>
+            s.setIndex !== exercise.sets[i].setIndex ||
+            s.rawEntry !== exercise.sets[i].entry.rawEntry,
+        )
+      )
+        fail('note text and set records disagree.');
+    }
   }
   return backup;
 }

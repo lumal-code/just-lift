@@ -23,6 +23,7 @@ export interface WorkoutSession {
   startedAt: string;
   finishedAt: string | null;
   status: 'draft' | 'completed';
+  noteText?: string;
 }
 export interface ExerciseResult {
   id: string;

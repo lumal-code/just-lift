@@ -1,6 +1,6 @@
 // Version 1 is the initial public schema. Future versions must append an explicit
 // version().stores().upgrade() step; never recreate the database during an update.
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 export const versionOneStores = {
   templates: 'id, lastUsedAt', // IndexedDB cannot index booleans; archived filtering is in memory.
   templateExercises: 'id, templateId',

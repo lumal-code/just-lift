@@ -50,13 +50,12 @@ test('a waiting update defers during set editing and preserves committed data af
     await page.getByRole('textbox').fill('Update test\nBench 3 sets');
     await page.getByRole('button', { name: 'Save', exact: true }).click();
     await page.getByRole('button', { name: /Update test/ }).click();
-    const first = page.getByRole('textbox', { name: 'Bench, set 1', exact: true });
-    await first.fill('75x8');
-    await first.press('Enter');
+    const note = page.getByRole('textbox', { name: 'Workout note' });
+    await note.fill('Update test\nBench 3\n75x8\n80x8');
+    await note.press('Enter');
     await page.evaluate(async () => {
       await navigator.serviceWorker.ready;
     });
-    await page.getByRole('textbox', { name: 'Bench, set 2', exact: true }).fill('80x8');
     version++;
     await page.evaluate(async () => {
       await (await navigator.serviceWorker.ready).update();
@@ -64,13 +63,10 @@ test('a waiting update defers during set editing and preserves committed data af
     const update = page.getByRole('button', { name: 'Update', exact: true });
     await expect(update).toBeVisible();
     await expect(update).toBeDisabled();
-    await page.getByRole('textbox', { name: 'Bench, set 2', exact: true }).press('Enter');
+    await note.blur();
     await expect(update).toBeEnabled();
     await Promise.all([page.waitForEvent('load'), update.click()]);
-    await expect(first).toHaveValue('75x8');
-    await expect(page.getByRole('textbox', { name: 'Bench, set 2', exact: true })).toHaveValue(
-      '80x8',
-    );
+    await expect(note).toHaveValue('Update test\nBench 3\n75x8\n80x8\n');
     await expect(update).toHaveCount(0);
   } finally {
     await new Promise<void>((resolve, reject) =>

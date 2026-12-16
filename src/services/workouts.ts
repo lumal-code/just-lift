@@ -1,6 +1,7 @@
 import { db } from '../db/database';
-import type { WorkoutTemplate, WorkoutSession, ExerciseResult } from '../db/schema';
+import type { WorkoutTemplate, WorkoutSession, ExerciseResult, SetResult } from '../db/schema';
 import { parseTemplate, reconcileExercises } from './templateParser';
+import { parseWorkoutNote, startWorkoutNote } from './workoutNote';
 export async function saveTemplate(rawText: string, existing?: WorkoutTemplate) {
   const parsed = parseTemplate(rawText);
   const now = new Date().toISOString();
@@ -30,6 +31,7 @@ export async function startSession(template: WorkoutTemplate) {
     db.templateExercises,
     db.sessions,
     db.exerciseResults,
+    db.setResults,
     async () => {
       const source = await db.templates.get(template.id);
       if (!source || source.isArchived)
@@ -47,8 +49,6 @@ export async function startSession(template: WorkoutTemplate) {
         .where('templateId')
         .equals(template.id)
         .toArray();
-      if (!exercises.length)
-        throw new Error('This template has no exercises. Edit it before starting.');
       const results: ExerciseResult[] = exercises.map((e) => ({
         id: crypto.randomUUID(),
         sessionId: session.id,
@@ -58,8 +58,22 @@ export async function startSession(template: WorkoutTemplate) {
         plannedSetCount: e.setCount,
         orderIndex: e.orderIndex,
       }));
+      session.noteText = startWorkoutNote(source.rawText);
+      const parsed = parseWorkoutNote(session.noteText);
+      const sets: SetResult[] = parsed.exercises.flatMap((exercise) =>
+        exercise.sets.map((set) => ({
+          ...set.entry,
+          id: crypto.randomUUID(),
+          sessionId: session.id,
+          exerciseResultId: results.find((result) => result.orderIndex === exercise.orderIndex)!.id,
+          setIndex: set.setIndex,
+          completedAt: session.startedAt,
+        })),
+      );
+
       await db.sessions.add(session);
       await db.exerciseResults.bulkAdd(results);
+      await db.setResults.bulkAdd(sets);
       await db.templates.update(template.id, { lastUsedAt: session.startedAt });
       return session;
     },

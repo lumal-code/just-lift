@@ -56,32 +56,43 @@ Physical iPhone checks are still required: standalone launch, keyboard resizing,
 
 ## Use
 
-From Workouts, tap compose, then **New Workout**. The first non-empty line is the title. Each subsequent non-empty line is an exercise ending in `1 set` through `20 sets`:
+From Workouts, tap compose, then **New Workout**. Write a title on the first line and exercises below it. Counts are optional: `Incline db bench 2`, `Incline db bench 2 sets`, and just `Incline db bench` all work. A title-only template can start an empty workout to write as you go. Templates can also contain starter set lines; those lines are copied into the workout as entered text.
 
 ```text
 Upper Day
-Db incline bench 3 sets
-Pull up 3 sets
-Overhead tricep extension 2 sets
-Lateral raise 3 sets
-Machine row 2 sets
-Shoulder press machine 2 sets
-Pec deck 3 sets
-Reverse fly 2 sets
-Curl 2 sets
+Incline db bench 2
+Pull up
+Curl 2
 ```
 
-Save returns to the template picker. Tap a template to start. A template needs at least one exercise; title-only notes are rejected. Existing valid template edits autosave after a short delay and flush when leaving. Invalid changes are never saved. Discarding unsaved invalid text requires confirmation. Duplicate exercise names are allowed.
+The workout is one borderless, editable note. Its first non-empty line is the title. Every later line containing words is an exercise label. Set lines belong to the preceding label. Press Return normally to add lines; select, rename, delete, paste, or undo text as in a regular textarea. You can add exercises and sets at any point and exceed a template's suggested count.
 
-Enter `75x8`, `75 x 8`, `17.5x8`, `0x8`, `BWx8`, or `BW+45x8` and press Return to save. `X` and `×` also work. The next field appears independently within that exercise; the last field dismisses the keyboard. Committed sets persist immediately. Typed text that has not been committed with Return can be lost when leaving or closing the app. Placeholders are never saved automatically.
+```text
+Upper Day
 
-Back keeps a draft. Done finishes it, with confirmation if sets are unfilled. Open a completed workout and tap Edit to change or delete sets. Deleting a middle set preserves the later set numbers. Archiving a template hides it from the picker without changing session history; archived templates remain in backups. There is no archive-management screen in this MVP.
+Incline db bench 2
+75x8
+77.5x7
+
+Pull up
+15
+```
+
+A bare integer such as `15` is recorded as `0x15`; the note keeps exactly what you typed. Weighted entries also support `75 x 8`, `17.5x8`, `BWx8`, `BW+45x8`, and `×`. Unrecognized or unfinished text stays in the note and is treated as a label until edited into a recognized set. Blank lines can preserve gaps between set positions.
+
+Previous sets appear as grey hints on empty lines beneath exercise labels or entered sets. They are a visual overlay, never inserted into the textarea, selected with the text, or stored as today's performance. Typing words on such a line adds an exercise instead. Existing exercises are matched by name first, with unmatched same-position labels treated as renames to retain their history identity.
+
+The exact note and its parsed exercise/set records autosave together, after a short typing pause and immediately on a newline. Back and Done flush the latest edits before leaving. Done finishes a draft without requiring a planned number of sets. Completed notes remain directly editable, and their original finish time is preserved. A forced close before a pending storage write finishes can lose the latest keystrokes.
+
+Template Save returns to the picker. Existing templates autosave, including when leaving before the debounce finishes. Archiving hides a template without changing old sessions. There is no archive-management screen in this MVP.
 
 ## Backup and local data
 
-Settings contains Export Backup and Import Backup. Export shares a UTF-8 JSON file when file sharing is supported, with a download fallback. Import validates the entire selected `.json` file, shows incoming counts, and requires confirmation before replacing current data. It never merges. Unsupported newer versions, duplicate identities/positions, broken parent relationships, invalid dates or values, and inconsistent template/session snapshots are rejected before replacement. Replacement runs in one transaction; any write failure rolls back.
+Settings contains Export Backup and Import Backup. Export shares a UTF-8 JSON file when file sharing is supported, with a download fallback. Import validates the entire selected `.json` file, shows incoming counts, and requires confirmation before replacing current data. It never merges. Unsupported newer versions, duplicate identities/positions, broken parent relationships, invalid dates or values, and inconsistent template, note, or structured records are rejected before replacement. Replacement runs in one transaction; any write failure rolls back.
 
 Backups contain `schemaVersion`, `exportedAt`, `templates`, `templateExercises`, `sessions`, `exerciseResults`, and `setResults`. UUIDs, timestamps, original template text, snapshot names, set positions, and canonical entries are preserved. Store backup files somewhere outside Safari's website storage. Backups contain your workout data as readable text.
+
+Schema 2 backups include each session’s exact `noteText`. Schema 1 backups remain importable. Existing schema 1 databases upgrade in place, constructing editable notes from their exercise and set records while retaining UUIDs and timestamps.
 
 All workout data lives in IndexedDB under `liftnote`. Website-data clearing, storage eviction, removing an installation, or losing the device can remove it. Persistent storage is requested where supported, but the browser can deny it. No workout data is stored in Local Storage; a tiny, optional Local Storage flag dismisses the one-time backup reminder after three completed sessions. A failed database initialization blocks startup rather than presenting a misleading empty history. Delete All Data requires typing `DELETE`.
 
@@ -89,15 +100,17 @@ All workout data lives in IndexedDB under `liftnote`. Website-data clearing, sto
 
 - React and TypeScript, Vite, and plain CSS with semantic light/dark tokens.
 - `src/app`: top-level data loading, major-view navigation through browser history, and PWA updates. Current session view survives ordinary refresh through `history.state`.
-- `src/db`: explicit entity interfaces and Dexie schema version 1. Sessions and exercise snapshots are created atomically; deletion cascades atomically. IndexedDB cannot index boolean values, so archive filtering uses the small in-memory template list; last-used ordering has a database index.
+- `src/db`: explicit entity interfaces and Dexie schema version 2. Sessions and exercise snapshots are created atomically; deletion cascades atomically. IndexedDB cannot index boolean values, so archive filtering uses the small in-memory template list; last-used ordering has a database index.
 - `src/services`: text/set parsing, exercise-ID reconciliation, previous-set lookup, backup validation/transactions, and local date grouping.
 - `src/features`: history, template picker/editor, active/completed workouts, settings, and shared dialogs.
-- `vite-plugin-pwa`: precaches the complete app shell and icons. No network request is required to open the database or log workouts. Waiting workers show an Update button; it is disabled while set text differs from its committed value. Updating reloads after activation and never modifies IndexedDB.
+- `vite-plugin-pwa`: precaches the complete app shell and icons. No network request is required to open the database or log workouts. Waiting workers show an Update button; it is disabled while the note is focused or a save is pending. Updating reloads after activation and never modifies IndexedDB.
 - `public/icons`: original notebook icons at 180, 192, and 512 pixels, including a maskable icon. Regenerate using `npm run icons`.
+
+The exact note is authoritative; the structured records are derived atomically for search, history, placeholders, and backups. `src/services/workoutNote.ts` parses and reconstructs notes, and `saveWorkoutNote.ts` saves the text and its projection in one transaction.
 
 The newest prior completed session containing the stable template exercise ID supplies placeholders. If no identity match exists, lookup falls back to the normalized name. Missing set positions in that session stay generic; older values are not substituted. Name normalization only lowercases, trims/collapses whitespace, and removes `. , ' -`. Editing a template reconciles duplicate occurrences in order and keeps matching IDs. Historical snapshots are independent of future edits.
 
-Schema 1 is the first public version; the schema fixture tests reopening it without loss. Every future schema change must append a new Dexie version with an explicit migration and a fixture test from the preceding version. Never clear or recreate the database during an application update. Future backup versions need a corresponding validation/migration path.
+Schema 1 is the original version. Schema 2 adds editable session notes, with a migration fixture testing the upgrade without data loss. Every future schema change must append a new Dexie version with an explicit migration and a fixture test from the preceding version. Never clear or recreate the database during an application update. Future backup versions need a corresponding validation/migration path.
 
 The lockfile pins resolved dependencies. A scoped override upgrades Workbox's build-time `glob` to 15.0.3 to avoid advisories in its upstream version range; production precaching and offline behavior are tested against that override.
 

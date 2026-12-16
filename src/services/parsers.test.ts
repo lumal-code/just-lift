@@ -11,16 +11,19 @@ describe('template parser', () => {
   it('accepts CRLF, blanks, singular and case variations', () => {
     expect(parseTemplate('\r\n Day \r\n Squat 1 SET\rPull up 20 SeTs\n').exercises).toHaveLength(2);
   });
-  it.each([
-    '',
-    'Title',
-    'Title\nBench',
-    'Title\nBench 0 sets',
-    'Title\nBench 21 sets',
-    'Title\nBench 1.5 sets',
-  ])('rejects invalid input %s', (text) => expect(() => parseTemplate(text)).toThrow());
-  it('names the original invalid line', () =>
-    expect(() => parseTemplate('\nTitle\n\nBench 2 sets\ninvalid')).toThrow('Line 5'));
+  it('accepts a bare count, a plain label, and a title-only note', () => {
+    expect(
+      parseTemplate('Day\nIncline db bench 2\nPull up').exercises.map((e) => [
+        e.displayName,
+        e.setCount,
+      ]),
+    ).toEqual([
+      ['Incline db bench', 2],
+      ['Pull up', 1],
+    ]);
+    expect(parseTemplate('Day').exercises).toEqual([]);
+    expect(() => parseTemplate('')).toThrow();
+  });
   it('normalizes only documented punctuation', () =>
     expect(normalizeName("  DB.   incline-bench, 'A' / B  ")).toBe('db inclinebench a / b'));
   it('preserves stable IDs by normalized name and occurrence across reorders', () => {
@@ -46,6 +49,7 @@ describe('template parser', () => {
 describe('set entry parser', () => {
   it.each([
     ['75x8', '75x8'],
+    ['15', '0x15'],
     ['75 x 8', '75x8'],
     ['17.5X8', '17.5x8'],
     ['0×8', '0x8'],
@@ -67,7 +71,7 @@ describe('set entry parser', () => {
     '75x0',
     '75x1000',
     '75x1.5',
-    '75',
+    '0',
     'x8',
     '75x',
     'BW-x8',

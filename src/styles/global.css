@@ -424,75 +424,6 @@ main {
   font-size: 2rem;
   margin-bottom: 10px;
 }
-.logging-hint {
-  color: var(--muted);
-  font-size: 0.8125rem;
-  margin-top: 9px;
-}
-.exercise {
-  margin-top: 31px;
-}
-.exercise h2 {
-  font-size: 1.125rem;
-  line-height: 1.5;
-  font-weight: 600;
-  letter-spacing: -0.2px;
-}
-.exercise h2 span {
-  font-weight: 400;
-  white-space: nowrap;
-}
-.set-row,
-.readonly-set {
-  display: flex;
-  align-items: flex-start;
-  padding-left: 8px;
-  min-height: 44px;
-}
-.set-row form {
-  flex: 1;
-  min-width: 0;
-}
-.set-number {
-  font-size: 0.6875rem;
-  color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  width: 22px;
-  flex-shrink: 0;
-  line-height: 44px;
-}
-.set-row input {
-  background: transparent;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  line-height: 1.5;
-  padding: 8px 3px;
-  border: 0;
-  border-radius: 4px;
-  font-size: 1.1875rem;
-  font-variant-numeric: tabular-nums;
-}
-.set-row input::placeholder {
-  color: var(--ghost);
-  opacity: 1;
-}
-.delete-set {
-  color: var(--muted);
-  font-size: 1.375rem;
-}
-.readonly-set > span:last-child {
-  line-height: 44px;
-  font-size: 1.1875rem;
-  padding-left: 3px;
-}
-.end-note {
-  color: var(--muted);
-  font-size: 0.75rem;
-  border-top: 1px solid var(--line);
-  padding-top: 20px;
-  margin-top: 45px;
-}
 .settings-content h1 {
   font-size: 2rem;
 }
@@ -680,4 +611,63 @@ dialog h2 {
 }
 .backup-reminder button {
   font-size: 0.8125rem;
+}
+
+/* The textarea owns all typing, selection, and undo. The matching mirror only
+   paints historical hints into empty lines and never receives pointer events. */
+.note-editor {
+  position: relative;
+  min-height: 65dvh;
+}
+.note-editor textarea,
+.note-mirror {
+  margin: 0;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  font-size: 1.1875rem;
+  line-height: 1.8;
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  tab-size: 4;
+}
+.note-editor textarea {
+  display: block;
+  position: relative;
+  z-index: 1;
+  min-height: 65dvh;
+  resize: none;
+  overflow: hidden;
+  background: transparent;
+  border-radius: 0;
+  caret-color: var(--tint);
+}
+.note-editor textarea:focus,
+.note-editor textarea:focus-visible,
+.editor-content textarea:focus,
+.editor-content textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+.note-mirror {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  color: transparent;
+  pointer-events: none;
+  user-select: none;
+}
+.note-ghost {
+  position: absolute;
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  color: var(--ghost);
+}
+.editor-content textarea {
+  resize: none;
+  border-radius: 0;
 }

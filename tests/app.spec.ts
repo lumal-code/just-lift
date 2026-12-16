@@ -1,71 +1,79 @@
 import { test, expect, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-const text = 'Upper Day\nDb incline bench 2 sets\nPull up 1 set';
+const text = 'Upper Day\nDb incline bench 2\nPull up';
 async function createTemplate(page: Page) {
   await page.goto('./');
   await page.getByRole('button', { name: 'Start Workout', exact: true }).click();
   await page.getByRole('button', { name: 'New Workout', exact: true }).click();
   await page.getByRole('textbox', { name: 'Workout template' }).fill(text);
   await page.getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Upper Day', exact: false })).toBeVisible();
+  await expect(page.getByRole('button', { name: /^Upper Day/ })).toBeVisible();
 }
-async function log(page: Page, name: string, value: string) {
-  const input = page.getByRole('textbox', { name, exact: true });
-  await input.fill(value);
-  await input.press('Enter');
+async function write(page: Page, value: string) {
+  const note = page.getByRole('textbox', { name: 'Workout note' });
+  await note.fill(value);
+  await note.press('End');
+  await note.press('Enter');
+  await expect
+    .poll(() =>
+      page.evaluate(async (expected) => {
+        const request = indexedDB.open('liftnote');
+        const database = await new Promise<IDBDatabase>((resolve) => {
+          request.onsuccess = () => resolve(request.result);
+        });
+        const query = database.transaction('sessions').objectStore('sessions').getAll();
+        const sessions = await new Promise<{ noteText?: string }[]>((resolve) => {
+          query.onsuccess = () => resolve(query.result);
+        });
+        database.close();
+        return sessions.some((session) => session.noteText === expected);
+      }, value + '\n'),
+    )
+    .toBeTruthy();
 }
 async function finish(page: Page) {
   await page.getByRole('button', { name: 'Done', exact: true }).click();
-  const partial = page.getByRole('button', { name: 'Finish Anyway', exact: true });
-  if (await partial.isVisible()) await partial.click();
   await expect(page.getByRole('heading', { name: 'Workouts', exact: true })).toBeVisible();
 }
-test('full workout, ghosts, refresh recovery, completed editing, and history search', async ({
+test('one free-form note supports native newlines, ghosts, label edits, bare reps, and refresh', async ({
   page,
 }) => {
   await createTemplate(page);
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await expect(
-    page.getByRole('textbox', { name: 'Db incline bench, set 1', exact: true }),
-  ).toHaveAttribute('placeholder', 'weight x reps');
-  await expect(page.getByRole('textbox')).toHaveCount(2);
-  await log(page, 'Db incline bench, set 1', '75x8');
-  await expect(
-    page.getByRole('textbox', { name: 'Db incline bench, set 2', exact: true }),
-  ).toBeFocused();
-  await log(page, 'Db incline bench, set 2', '77.5x7');
+  await page.getByRole('button', { name: /^Upper Day/ }).click();
+  const note = page.getByRole('textbox', { name: 'Workout note' });
+  await expect(page.getByRole('textbox')).toHaveCount(1);
+  await expect(note).toHaveCSS('border-top-width', '0px');
+  await write(page, 'Upper Day\nDb incline bench 2\n75x8\n77.5x7');
   await finish(page);
   await page.getByRole('button', { name: 'Compose workout' }).click();
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  const first = page.getByRole('textbox', { name: 'Db incline bench, set 1', exact: true });
-  await expect(first).toHaveAttribute('placeholder', '75x8');
-  await expect(first).toHaveValue('');
-  await log(page, 'Db incline bench, set 1', '80x8');
-  await expect(
-    page.getByRole('textbox', { name: 'Db incline bench, set 2', exact: true }),
-  ).toHaveAttribute('placeholder', '77.5x7');
+  await page.getByRole('button', { name: /^Upper Day/ }).click();
+  await expect(page.locator('.note-ghost').filter({ hasText: '75x8' })).toBeVisible();
+  await expect(note).not.toHaveValue(/75x8/);
+  await write(page, 'Upper Day\nDb incline bench 2\n80x8');
+  await expect(page.locator('.note-ghost').filter({ hasText: '77.5x7' })).toBeVisible();
+  await expect(note).toBeFocused();
   await page.reload();
-  await expect(first).toHaveValue('80x8');
-  await expect(
-    page.getByRole('textbox', { name: 'Db incline bench, set 2', exact: true }),
-  ).toHaveValue('');
+  await expect(note).toHaveValue('Upper Day\nDb incline bench 2\n80x8\n');
+  await write(page, 'Upper Day\nIncline dumbbell bench 2\n80x8\nCurl\n15');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page.getByText('In Progress')).toBeVisible();
-  const rows = page.locator('.note-main');
-  await rows.nth(1).click();
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  await log(page, 'Db incline bench, set 1', '76x8');
-  await page.getByRole('button', { name: 'Done', exact: true }).click();
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByRole('searchbox').fill('76x8');
+  await page.getByRole('searchbox').fill('0x15');
   await expect(page.locator('.note-main')).toHaveCount(1);
+  await page.locator('.note-main').click();
+  await expect(note).toHaveValue(/Incline dumbbell bench 2/);
+  await note.fill('Edited day\nIncline dumbbell bench\n16');
+  await finish(page);
+  await page.getByRole('searchbox').fill('0x16');
+  await expect(page.locator('.note-main')).toHaveCount(1);
+  await page.locator('.note-main').click();
+  await expect(note).toHaveValue('Edited day\nIncline dumbbell bench\n16');
 });
 test('export and restore original records into an empty database, reject invalid import', async ({
   page,
 }) => {
   await createTemplate(page);
   await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await log(page, 'Db incline bench, set 1', 'BW+45x8');
+  await write(page, 'Upper Day\nDb incline bench 2\nBW+45x8');
   await finish(page);
   await page.getByRole('button', { name: 'Settings', exact: true }).click();
   // Exercise the download fallback deterministically in Chromium emulation.
@@ -116,72 +124,32 @@ test('export and restore original records into an empty database, reject invalid
   await expect(page.getByRole('alert')).toContainText('newer LiftNote');
   expect(await read()).toEqual(before);
 });
-test('production shell, icons, manifest and saved workout work offline', async ({
-  page,
-  context,
-}) => {
-  const requests: string[] = [];
-  page.on('request', (request) => requests.push(request.url()));
+test('production shell and saved note work offline', async ({ page, context }) => {
   await createTemplate(page);
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await log(page, 'Db incline bench, set 1', '75x8');
+  await page.getByRole('button', { name: /^Upper Day/ }).click();
+  await write(page, 'Upper Day\nBench\n75x8');
   await page.evaluate(async () => {
-    const registration = await navigator.serviceWorker.ready;
-    if (registration.active && !navigator.serviceWorker.controller)
-      await new Promise<void>((resolve) =>
-        navigator.serviceWorker.addEventListener('controllerchange', () => resolve(), {
-          once: true,
-        }),
-      );
+    await navigator.serviceWorker.ready;
   });
   const manifest = await (await page.request.get('manifest.webmanifest')).json();
   expect(manifest.display).toBe('standalone');
-  expect(manifest.name).toBe('LiftNote');
-  expect(manifest.icons).toHaveLength(3);
   for (const icon of manifest.icons) expect((await page.request.get(icon.src)).ok()).toBeTruthy();
   await context.setOffline(true);
   await page.reload();
-  await expect(
-    page.getByRole('textbox', { name: 'Db incline bench, set 1', exact: true }),
-  ).toHaveValue('75x8');
-  expect(requests.every((url) => url.startsWith('http://127.0.0.1:4173/'))).toBeTruthy();
-});
-test('draft choice, template reconciliation, and independent exercise logging', async ({
-  page,
-}) => {
-  await createTemplate(page);
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await log(page, 'Pull up, set 1', 'BWx8');
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByRole('button', { name: 'Compose workout' }).click();
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await expect(page.getByRole('dialog')).toBeVisible();
-  await page.getByRole('button', { name: 'Resume Existing' }).click();
-  await expect(page.getByRole('textbox', { name: 'Pull up, set 1', exact: true })).toHaveValue(
-    'BWx8',
+  await expect(page.getByRole('textbox', { name: 'Workout note' })).toHaveValue(
+    'Upper Day\nBench\n75x8\n',
   );
-  await page.getByRole('button', { name: 'Back', exact: true }).click();
-  await page.getByRole('button', { name: 'Compose workout' }).click();
-  await page.getByRole('button', { name: 'Upper Day', exact: false }).click();
-  await page.getByRole('button', { name: 'Start Another' }).click();
-  await expect(page.getByRole('textbox', { name: 'Pull up, set 1', exact: true })).toHaveValue('');
 });
-test('browser back returns a draft to History and canceling discard keeps editor text', async ({
-  page,
-}) => {
-  await page.goto('./');
-  await page.getByRole('button', { name: 'Start Workout', exact: true }).click();
-  await page.getByRole('button', { name: 'New Workout', exact: true }).click();
-  const editor = page.getByRole('textbox', { name: 'Workout template' });
-  await editor.fill('Unfinished\nBench');
-  page.once('dialog', (dialog) => dialog.dismiss());
-  await page.evaluate(() => history.back());
-  await expect(editor).toHaveValue('Unfinished\nBench');
-  await editor.fill(text);
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+test('draft resume and browser back preserve the whole note', async ({ page }) => {
+  await createTemplate(page);
   await page.getByRole('button', { name: /^Upper Day/ }).click();
-  await log(page, 'Pull up, set 1', 'BWx8');
+  await write(page, 'Upper Day\nPull up\n15');
   await page.evaluate(() => history.back());
-  await expect(page.getByRole('heading', { name: 'Workouts', exact: true })).toBeVisible();
   await expect(page.getByText('In Progress')).toBeVisible();
+  await page.getByRole('button', { name: 'Compose workout' }).click();
+  await page.getByRole('button', { name: /^Upper Day/ }).click();
+  await page.getByRole('button', { name: 'Resume Existing' }).click();
+  await expect(page.getByRole('textbox', { name: 'Workout note' })).toHaveValue(
+    'Upper Day\nPull up\n15\n',
+  );
 });

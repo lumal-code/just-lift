@@ -180,7 +180,7 @@ export function TemplateEditor({
         <textarea
           aria-label="Workout template"
           autoFocus
-          placeholder={'Upper Day\nDb incline bench 3 sets\nPull up 3 sets'}
+          placeholder={'Workout name\nIncline db bench 2\nPull up'}
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -189,7 +189,9 @@ export function TemplateEditor({
           autoCapitalize="sentences"
           spellCheck={false}
         />
-        <p className="editor-hint">One exercise per line. End each exercise with “3 sets”.</p>
+        <p className="editor-hint">
+          Write your exercises. Add a set count if you want, like “Incline db bench 2”.
+        </p>
         {text && error && (
           <p role="alert" className="inline-error">
             {error}

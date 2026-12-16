@@ -203,7 +203,6 @@ export function App() {
               home={home}
               refresh={refresh}
               report={report}
-              ask={setDialog}
               dirty={dirty}
             />
           ) : (
@@ -220,7 +219,7 @@ export function App() {
       {needRefresh && (
         <aside className="update-banner" role="status">
           <span>
-            {dirtyCount ? 'Update available. Save your set to update.' : 'Update available'}
+            {dirtyCount ? 'Update available. Leave the note to update.' : 'Update available'}
           </span>
           <button
             disabled={dirtyCount > 0}

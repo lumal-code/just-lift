@@ -1,5 +1,7 @@
 export function parseSetEntry(input: string) {
-  const match = /^(BW(?:\+\d+(?:\.\d+)?)?|\d+(?:\.\d+)?)[x×](\d+)$/i.exec(input.replace(/\s/g, ''));
+  let compact = input.replace(/\s/g, '');
+  if (/^\d+$/.test(compact)) compact = `0x${compact}`;
+  const match = /^(BW(?:\+\d+(?:\.\d+)?)?|\d+(?:\.\d+)?)[x×](\d+)$/i.exec(compact);
   if (!match) throw new Error('Use weight x reps, like 75x8 or BWx8.');
   const reps = Number(match[2]);
   if (reps < 1 || reps > 999) throw new Error('Use 1 through 999 reps.');

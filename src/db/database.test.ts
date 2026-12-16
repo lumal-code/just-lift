@@ -79,9 +79,14 @@ it('opens the initial schema fixture without changing its data', async () => {
   const legacy = new Dexie(db.name);
   legacy.version(1).stores(versionOneStores);
   await legacy.open();
-  await legacy.table('templates').add(fixture().templates[0]);
+  for (const [table, rows] of Object.entries(fixture())) await legacy.table(table).bulkAdd(rows);
   legacy.close();
   await db.open();
   expect(await db.templates.toArray()).toEqual(fixture().templates);
-  expect(db.verno).toBe(1);
+  expect(db.verno).toBe(2);
+  expect((await db.sessions.toArray())[0]).toMatchObject({
+    ...fixture().sessions[0],
+    noteText: 'Upper Day\n\nBench 3\n75x8\n',
+  });
+  expect(await db.setResults.toArray()).toEqual(fixture().setResults);
 });

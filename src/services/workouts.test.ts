@@ -37,3 +37,17 @@ it('rolls back session creation if exercise snapshot persistence fails', async (
   }
   expect(await readDataset()).toEqual(before);
 });
+it('keeps optional labels as written and consistently parses starter set text', async () => {
+  const template = await saveTemplate('Free day\nBench 2\n15\nCurl');
+  const session = await startSession(template);
+  expect(session.noteText).toBe('Free day\n\nBench 2\n15\nCurl\n');
+  expect(session.noteText).not.toContain('Curl 1');
+  const results = await db.exerciseResults
+    .where('sessionId')
+    .equals(session.id)
+    .sortBy('orderIndex');
+  expect(results.map((e) => e.displayNameSnapshot)).toEqual(['Bench', 'Curl']);
+  expect((await db.setResults.where('sessionId').equals(session.id).toArray())[0].rawEntry).toBe(
+    '0x15',
+  );
+});

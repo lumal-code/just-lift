@@ -1,73 +1,19 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db, readDataset } from '../db/database';
 import { fixture } from '../test/fixtures';
 import { replaceBackup } from '../services/backupService';
+import { startSession } from '../services/workouts';
 import { Workout } from './Workout';
 import { History } from './History';
 import { TemplateEditor } from './Templates';
-import { useState } from 'react';
-import type { Dataset } from '../db/schema';
 beforeEach(async () => {
-  await db.open();
-  await db.transaction('rw', db.tables, async () => {
-    for (const table of db.tables) await table.clear();
-  });
-});
-async function seed() {
   await replaceBackup({ ...fixture(), schemaVersion: 1, exportedAt: new Date().toISOString() });
-}
-it('progressively reveals and focuses the next field without saving ghost text', async () => {
-  await seed();
-  const data = fixture();
-  const session = {
-    ...data.sessions[0],
-    id: crypto.randomUUID(),
-    startedAt: '2026-12-12T10:00:00.000Z',
-    status: 'draft' as const,
-    finishedAt: null,
-  };
-  await db.sessions.add(session);
-  await db.exerciseResults.add({
-    ...data.exerciseResults[0],
-    id: 'new-exercise',
-    sessionId: session.id,
-  });
-  const initial = await readDataset();
-  const dirty = vi.fn();
-  function Harness() {
-    const [data, setData] = useState<Dataset>(initial);
-    return (
-      <Workout
-        data={data}
-        session={session}
-        back={vi.fn()}
-        home={vi.fn()}
-        refresh={async () => setData(await readDataset())}
-        report={vi.fn()}
-        ask={vi.fn()}
-        dirty={dirty}
-      />
-    );
-  }
-  render(<Harness />);
-  const user = userEvent.setup();
-  const first = screen.getByRole('textbox', { name: 'Bench, set 1' });
-  expect(first).toHaveAttribute('placeholder', '75x8');
-  expect(first).toHaveValue('');
-  expect(screen.queryByRole('textbox', { name: 'Bench, set 2' })).toBeNull();
-  await user.click(first);
-  expect(await db.setResults.count()).toBe(1);
-  await user.type(first, '77.5x9{Enter}');
-  await waitFor(() => expect(screen.getByRole('textbox', { name: 'Bench, set 2' })).toHaveFocus());
-  expect(await db.setResults.where('sessionId').equals(session.id).count()).toBe(1);
-  expect(first).toHaveValue('77.5x9');
 });
-it('reports the correct incomplete count and does not change finishedAt while editing', async () => {
-  const data = fixture();
-  const ask = vi.fn();
-  const session = { ...data.sessions[0], status: 'draft' as const, finishedAt: null };
+it('uses one textarea and never saves a visible ghost as entered text', async () => {
+  const session = await startSession(fixture().templates[0]);
+  const data = await readDataset();
   render(
     <Workout
       data={data}
@@ -76,21 +22,62 @@ it('reports the correct incomplete count and does not change finishedAt while ed
       home={vi.fn()}
       refresh={vi.fn()}
       report={vi.fn()}
-      ask={ask}
       dirty={vi.fn()}
     />,
   );
-  await userEvent.click(screen.getByRole('button', { name: 'Done' }));
-  expect(ask.mock.calls[0][0].title).toBe('Finish with 2 sets unfilled?');
+  const note = screen.getByRole('textbox', { name: 'Workout note' });
+  expect(screen.getAllByRole('textbox')).toHaveLength(1);
+  expect(note).not.toHaveValue(expect.stringContaining('75x8'));
+  expect(screen.getByText('75x8')).toHaveClass('note-ghost');
+  await userEvent.click(note);
+  expect(await db.setResults.where('sessionId').equals(session.id).count()).toBe(0);
+  fireEvent.change(note, { target: { value: 'Upper Day\nBench 3\n80x8\nCurl\n15\n' } });
+  await waitFor(async () =>
+    expect(await db.setResults.where('sessionId').equals(session.id).count()).toBe(2),
+  );
+  expect(note).toHaveFocus();
+  const sets = await db.setResults.where('sessionId').equals(session.id).toArray();
+  expect(sets.map((s) => s.rawEntry).sort()).toEqual(['0x15', '80x8']);
 });
-it('template errors name the bad line and disable Save', async () => {
+it('saves edits to labels and latest text on Done without changing the completion date', async () => {
+  const data = await readDataset();
+  const home = vi.fn();
+  const report = vi.fn();
+  render(
+    <Workout
+      data={data}
+      session={data.sessions[0]}
+      back={vi.fn()}
+      home={home}
+      refresh={vi.fn()}
+      report={report}
+      dirty={vi.fn()}
+    />,
+  );
+  fireEvent.change(screen.getByRole('textbox'), {
+    target: { value: 'Renamed day\nIncline db bench 2\n15' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Done' }));
+  await waitFor(() => expect(home).toHaveBeenCalled());
+  expect(report).not.toHaveBeenCalled();
+  expect(await db.sessions.get(data.sessions[0].id)).toMatchObject({
+    titleSnapshot: 'Renamed day',
+    noteText: 'Renamed day\nIncline db bench 2\n15',
+    finishedAt: data.sessions[0].finishedAt,
+  });
+  expect((await db.exerciseResults.toArray())[0]).toMatchObject({
+    id: data.exerciseResults[0].id,
+    templateExerciseId: data.exerciseResults[0].templateExerciseId,
+    displayNameSnapshot: 'Incline db bench',
+  });
+});
+it('accepts optional counts and plain exercise names in the template editor', async () => {
   render(<TemplateEditor back={vi.fn()} saved={vi.fn()} refresh={vi.fn()} report={vi.fn()} />);
-  await userEvent.type(screen.getByRole('textbox'), 'Day{Enter}Bench 0 sets');
-  expect(screen.getByRole('alert')).toHaveTextContent('Line 2');
-  expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
+  await userEvent.type(screen.getByRole('textbox'), 'Day{Enter}Incline db bench 2{Enter}Pull up');
+  expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 it('flushes valid existing template changes when leaving before debounce', async () => {
-  await seed();
   const report = vi.fn();
   const view = render(
     <TemplateEditor
@@ -101,9 +88,7 @@ it('flushes valid existing template changes when leaving before debounce', async
       report={report}
     />,
   );
-  const text = screen.getByRole('textbox');
-  await userEvent.clear(text);
-  await userEvent.type(text, 'Day{Enter}Bench 4 sets');
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Day\nBench 4' } });
   view.unmount();
   await waitFor(async () =>
     expect((await db.templates.get(fixture().templates[0].id))?.title).toBe('Day'),
@@ -129,34 +114,4 @@ it('searches by title, exercise, and set entry', async () => {
   await userEvent.clear(input);
   await userEvent.type(input, 'missing');
   expect(screen.getByText('No workouts found')).toBeVisible();
-});
-it('keeps later set positions when deleting a middle set', async () => {
-  await seed();
-  const original = fixture().setResults[0];
-  await db.setResults.bulkAdd(
-    [1, 2].map((index) => ({ ...original, id: crypto.randomUUID(), setIndex: index })),
-  );
-  const data = await readDataset();
-  const session = data.sessions[0];
-  function Harness() {
-    const [snapshot, setData] = useState(data);
-    return (
-      <Workout
-        data={snapshot}
-        session={session}
-        back={vi.fn()}
-        home={vi.fn()}
-        refresh={async () => setData(await readDataset())}
-        report={vi.fn()}
-        ask={vi.fn()}
-        dirty={vi.fn()}
-      />
-    );
-  }
-  render(<Harness />);
-  await userEvent.click(screen.getByRole('button', { name: 'Edit' }));
-  await userEvent.click(screen.getByRole('button', { name: 'Delete Bench set 2' }));
-  expect(screen.getByRole('textbox', { name: 'Bench, set 2' })).toHaveValue('');
-  expect(screen.getByRole('textbox', { name: 'Bench, set 3' })).toHaveValue('75x8');
-  expect((await db.setResults.toArray()).map((s) => s.setIndex).sort()).toEqual([0, 2]);
 });

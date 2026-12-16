@@ -30,6 +30,7 @@ export function History({
       const exercises = data.exerciseResults.filter((e) => e.sessionId === s.id);
       return [
         s.titleSnapshot,
+        s.noteText ?? '',
         ...exercises.map((e) => e.displayNameSnapshot),
         ...data.setResults.filter((set) => set.sessionId === s.id).map((set) => set.rawEntry),
       ].some((text) => text.toLowerCase().includes(query));

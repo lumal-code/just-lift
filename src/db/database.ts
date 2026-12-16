@@ -8,6 +8,7 @@ import type {
   SetResult,
 } from './schema';
 import { versionOneStores } from './migrations';
+import { renderWorkoutNote } from '../services/workoutNote';
 
 export class LiftDatabase extends Dexie {
   templates!: Table<WorkoutTemplate>;
@@ -18,6 +19,22 @@ export class LiftDatabase extends Dexie {
   constructor(name = 'liftnote') {
     super(name);
     this.version(1).stores(versionOneStores);
+    this.version(2)
+      .stores(versionOneStores)
+      .upgrade(async (transaction) => {
+        const sessions = await transaction.table<WorkoutSession>('sessions').toArray();
+        const exercises = await transaction.table<ExerciseResult>('exerciseResults').toArray();
+        const sets = await transaction.table<SetResult>('setResults').toArray();
+        for (const session of sessions) {
+          await transaction.table('sessions').update(session.id, {
+            noteText: renderWorkoutNote(
+              session,
+              exercises.filter((e) => e.sessionId === session.id),
+              sets.filter((s) => s.sessionId === session.id),
+            ),
+          });
+        }
+      });
   }
 }
 export const db = new LiftDatabase();

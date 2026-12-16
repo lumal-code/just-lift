@@ -1,122 +1,11 @@
-import { useEffect, useRef, useState } from 'react';
-import type { Dataset, ExerciseResult, SetResult, WorkoutSession } from '../db/schema';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { Dataset, WorkoutSession } from '../db/schema';
 import { db } from '../db/database';
-import { parseSetEntry } from '../services/setEntryParser';
 import { previousSets } from '../services/previousSetLookup';
-import { Header, type DialogConfig } from './shared';
-export function SetField({
-  exercise,
-  index,
-  value,
-  ghost,
-  commit,
-  remove,
-  dirty,
-}: {
-  exercise: ExerciseResult;
-  index: number;
-  value?: SetResult;
-  ghost?: string;
-  commit: (text: string, next: boolean) => Promise<void>;
-  remove: () => Promise<void>;
-  dirty: (key: string, value: boolean) => void;
-}) {
-  const [text, setText] = useState(value?.rawEntry ?? '');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const key = `${exercise.id}:${index}`;
-  const input = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    setText(value?.rawEntry ?? '');
-  }, [value?.rawEntry]);
-  useEffect(() => () => dirty(key, false), [key, dirty]);
-  const save = async () => {
-    if (saving) return;
-    let canonical = '';
-    try {
-      canonical = parseSetEntry(text).rawEntry;
-    } catch (e) {
-      setError((e as Error).message);
-      input.current?.focus();
-      return;
-    }
-    setSaving(true);
-    try {
-      await commit(text, true);
-      setText(canonical);
-      dirty(key, false);
-      setError('');
-    } catch (e) {
-      setError((e as Error).message);
-      input.current?.focus();
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <div className="set-row">
-      <span className="set-number" aria-hidden="true">
-        {index + 1}
-      </span>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          void save();
-        }}
-      >
-        <input
-          ref={input}
-          id={`set-${exercise.id}-${index}`}
-          aria-label={`${exercise.displayNameSnapshot}, set ${index + 1}`}
-          aria-invalid={!!error}
-          aria-describedby={error ? `error-${key}` : undefined}
-          type="text"
-          inputMode="text"
-          autoComplete="off"
-          autoCorrect="off"
-          autoCapitalize="off"
-          spellCheck={false}
-          enterKeyHint={index + 1 === exercise.plannedSetCount ? 'done' : 'next'}
-          placeholder={ghost || 'weight x reps'}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            setError('');
-            dirty(key, e.target.value !== (value?.rawEntry ?? ''));
-          }}
-          onFocus={(e) => {
-            setTimeout(
-              () => e.target.scrollIntoView({ block: 'nearest', behavior: 'smooth' }),
-              250,
-            );
-          }}
-        />
-        {error && (
-          <p className="inline-error" id={`error-${key}`} role="alert">
-            {error}
-          </p>
-        )}
-      </form>
-      {value && (
-        <button
-          className="delete-set"
-          aria-label={`Delete ${exercise.displayNameSnapshot} set ${index + 1}`}
-          onClick={async () => {
-            try {
-              await remove();
-              setText('');
-              dirty(key, false);
-            } catch (e) {
-              setError((e as Error).message);
-            }
-          }}
-        >
-          −
-        </button>
-      )}
-    </div>
-  );
-}
+import { matchNoteExercises, parseWorkoutNote, sessionNote } from '../services/workoutNote';
+import { saveWorkoutNote } from '../services/saveWorkoutNote';
+import { Header } from './shared';
+
 export function Workout({
   data,
   session,
@@ -124,7 +13,6 @@ export function Workout({
   home,
   refresh,
   report,
-  ask,
   dirty,
 }: {
   data: Dataset;
@@ -133,62 +21,138 @@ export function Workout({
   home: () => void;
   refresh: () => Promise<void>;
   report: (e: unknown) => void;
-  ask: (d: DialogConfig) => void;
   dirty: (key: string, value: boolean) => void;
 }) {
-  const [editing, setEditing] = useState(session.status === 'draft');
-  const [pendingFocus, setPendingFocus] = useState<string>();
-  const exercises = data.exerciseResults
-    .filter((e) => e.sessionId === session.id)
-    .sort((a, b) => a.orderIndex - b.orderIndex);
-  const sets = data.setResults.filter((s) => s.sessionId === session.id);
-  const ghosts = useRef(new Map(exercises.map((e) => [e.id, previousSets(data, session, e)])));
+  const [text, setText] = useState(() => sessionNote(data, session));
+  const [saving, setSaving] = useState(false);
+  const [caretLine, setCaretLine] = useState(-1);
+  const input = useRef<HTMLTextAreaElement>(null);
+  const latest = useRef(text);
+  const saved = useRef(text);
+  const focused = useRef(false);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const queue = useRef(Promise.resolve());
+  const history = useRef(data);
+  const key = `note:${session.id}`;
+  const persist = useCallback(
+    (value: string) => {
+      const task = queue.current.then(async () => {
+        if (saved.current === value) {
+          dirty(key, focused.current || latest.current !== value);
+          return;
+        }
+        await saveWorkoutNote(session.id, value);
+        saved.current = value;
+        dirty(key, focused.current || latest.current !== value);
+        await refresh();
+      });
+      queue.current = task.catch(() => {});
+      return task;
+    },
+    [session.id, key, dirty, refresh],
+  );
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      focused.current = false;
+      void persist(latest.current).catch(report);
+      dirty(key, false);
+    },
+    [persist, report, dirty, key],
+  );
   useEffect(() => {
-    if (!pendingFocus) return;
-    document.getElementById(pendingFocus)?.focus();
-    setPendingFocus(undefined);
-  }, [pendingFocus, data]);
-  useEffect(() => {
-    const scroll = () => {
-      if (document.activeElement instanceof HTMLInputElement)
-        document.activeElement.scrollIntoView({ block: 'nearest' });
+    const flush = () => {
+      void persist(latest.current).catch(report);
     };
+    const unload = (event: BeforeUnloadEvent) => {
+      if (latest.current !== saved.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    };
+    const scroll = () => {
+      const field = input.current;
+      const viewport = window.visualViewport;
+      if (!focused.current || !field || !viewport) return;
+      const line = field.value.slice(0, field.selectionStart).split('\n').length - 1;
+      const rect = field.previousElementSibling?.children.item(line)?.getBoundingClientRect();
+      if (!rect) return;
+      const bottom = viewport.offsetTop + viewport.height - 24;
+      if (rect.bottom > bottom) window.scrollBy(0, rect.bottom - bottom);
+      else if (rect.top < viewport.offsetTop + 12)
+        window.scrollBy(0, rect.top - viewport.offsetTop - 12);
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', unload);
     window.visualViewport?.addEventListener('resize', scroll);
-    return () => window.visualViewport?.removeEventListener('resize', scroll);
-  }, []);
-  const finish = async () => {
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', unload);
+      window.visualViewport?.removeEventListener('resize', scroll);
+    };
+  }, [persist, report]);
+  useLayoutEffect(() => {
+    const field = input.current;
+    if (!field) return;
+    const resize = () => {
+      field.style.height = '0px';
+      field.style.height = `${field.scrollHeight}px`;
+    };
+    resize();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize);
+    if (field.previousElementSibling) observer?.observe(field.previousElementSibling);
+    window.addEventListener('resize', resize);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', resize);
+    };
+  }, [text]);
+  const parsed = parseWorkoutNote(text);
+  const original = history.current.exerciseResults.filter((e) => e.sessionId === session.id);
+  const matches = matchNoteExercises(parsed.exercises, original);
+  const hints = new Map<number, string>();
+  for (const slot of parsed.slots) {
+    // A blank paragraph is just whitespace; only suggest a set immediately below
+    // a label/set or on the blank line where the user is currently typing.
+    if (!parsed.lines[slot.lineIndex - 1]?.trim() && slot.lineIndex !== caretLine) continue;
+    const exercise = parsed.exercises[slot.exerciseIndex];
+    const old = matches[slot.exerciseIndex];
+    const ghost = previousSets(history.current, session, {
+      id: old?.id ?? '',
+      sessionId: session.id,
+      templateExerciseId: old?.templateExerciseId ?? null,
+      displayNameSnapshot: exercise.displayName,
+      normalizedNameSnapshot: exercise.normalizedName,
+      plannedSetCount: exercise.plannedSetCount,
+      orderIndex: exercise.orderIndex,
+    })[slot.setIndex];
+    if (ghost) hints.set(slot.lineIndex, ghost);
+  }
+  const leave = async (finish: boolean) => {
+    if (saving) return;
+    setSaving(true);
     try {
-      await db.sessions.update(session.id, {
-        status: 'completed',
-        finishedAt: new Date().toISOString(),
-      });
+      clearTimeout(timer.current);
+      focused.current = false;
+      await persist(latest.current);
+      if (finish && session.status === 'draft')
+        await db.sessions.update(session.id, {
+          status: 'completed',
+          finishedAt: new Date().toISOString(),
+        });
       await refresh();
-      home();
-    } catch (e) {
-      report(e);
+      if (finish) home();
+      else back();
+    } catch (error) {
+      report(error);
+      setSaving(false);
     }
-  };
-  const done = () => {
-    if (session.status === 'completed') {
-      setEditing(!editing);
-      return;
-    }
-    const remaining = exercises.reduce((sum, e) => sum + e.plannedSetCount, 0) - sets.length;
-    if (remaining)
-      ask({
-        title: `Finish with ${remaining} sets unfilled?`,
-        body: 'Your entered sets are saved. You can edit this workout later.',
-        cancelLabel: 'Keep Logging',
-        confirmLabel: 'Finish Anyway',
-        onConfirm: finish,
-      });
-    else void finish();
   };
   return (
     <main className="workout-page">
-      <Header back={back} title="">
-        <button onClick={done}>
-          {session.status === 'completed' && !editing ? 'Edit' : 'Done'}
+      <Header back={() => void leave(false)} title="">
+        <button disabled={saving} onClick={() => void leave(true)}>
+          Done
         </button>
       </Header>
       <div className="workout-content">
@@ -197,75 +161,57 @@ export function Workout({
             month: 'long',
             day: 'numeric',
             year: 'numeric',
-            hour: 'numeric',
-            minute: '2-digit',
           })}
         </p>
-        <h1>{session.titleSnapshot}</h1>
-        {session.status === 'draft' && (
-          <p className="logging-hint">A set at a time. Return to save.</p>
-        )}
-        {exercises.map((exercise) => {
-          const results = sets.filter((s) => s.exerciseResultId === exercise.id);
-          const last = Math.max(-1, ...results.map((s) => s.setIndex));
-          const count =
-            session.status === 'completed'
-              ? exercise.plannedSetCount
-              : Math.min(exercise.plannedSetCount, last + 2);
-          return (
-            <section className="exercise" key={exercise.id}>
-              <h2>
-                {exercise.displayNameSnapshot}{' '}
-                <span>
-                  {exercise.plannedSetCount} {exercise.plannedSetCount === 1 ? 'set' : 'sets'}
-                </span>
-              </h2>
-              {Array.from({ length: count }, (_, index) => {
-                const value = results.find((s) => s.setIndex === index);
-                if (!editing)
-                  return value ? (
-                    <div className="readonly-set" key={index}>
-                      <span className="set-number">{index + 1}</span>
-                      <span>{value.rawEntry}</span>
-                    </div>
-                  ) : null;
-                return (
-                  <SetField
-                    key={index}
-                    exercise={exercise}
-                    index={index}
-                    value={value}
-                    ghost={ghosts.current.get(exercise.id)?.[index]}
-                    dirty={dirty}
-                    remove={async () => {
-                      if (value) await db.setResults.delete(value.id);
-                      await refresh();
-                    }}
-                    commit={async (text, advance) => {
-                      const parsed = parseSetEntry(text);
-                      await db.setResults.put({
-                        ...parsed,
-                        id: value?.id ?? crypto.randomUUID(),
-                        exerciseResultId: exercise.id,
-                        sessionId: session.id,
-                        setIndex: index,
-                        completedAt: new Date().toISOString(),
-                      });
-                      await refresh();
-                      if (advance && index + 1 < exercise.plannedSetCount)
-                        setPendingFocus(`set-${exercise.id}-${index + 1}`);
-                      else if (document.activeElement instanceof HTMLElement)
-                        document.activeElement.blur();
-                    }}
-                  />
-                );
-              })}
-            </section>
-          );
-        })}
-        <p className="end-note">
-          {editing ? 'Entered sets save when you press Return.' : 'A workout, well noted.'}
-        </p>
+        <div className="note-editor">
+          <div className="note-mirror" aria-hidden="true">
+            {parsed.lines.map((line, index) => (
+              <span key={index}>
+                {line || <span className="note-ghost">{hints.get(index) || '\u200b'}</span>}
+                {'\n'}
+              </span>
+            ))}
+          </div>
+          <textarea
+            ref={input}
+            aria-label="Workout note"
+            value={text}
+            spellCheck={false}
+            autoCorrect="off"
+            autoCapitalize="off"
+            autoComplete="off"
+            onSelect={(e) =>
+              setCaretLine(
+                e.currentTarget.value.slice(0, e.currentTarget.selectionStart).split('\n').length -
+                  1,
+              )
+            }
+            onFocus={() => {
+              focused.current = true;
+              dirty(key, true);
+            }}
+            onBlur={() => {
+              focused.current = false;
+              void persist(latest.current).catch(report);
+            }}
+            onChange={(e) => {
+              const value = e.currentTarget.value;
+              latest.current = value;
+              setText(value);
+              dirty(key, true);
+              clearTimeout(timer.current);
+              if (
+                (e.nativeEvent as InputEvent).inputType === 'insertLineBreak' ||
+                value.endsWith('\n')
+              )
+                void persist(value).catch(report);
+              else
+                timer.current = setTimeout(() => {
+                  void persist(value).catch(report);
+                }, 250);
+            }}
+          />
+        </div>
       </div>
     </main>
   );
