@@ -7,6 +7,7 @@
   --muted: #77776e;
   --ghost: #929286;
   --line: #e6e4dc;
+  --dialog-button-border: #666660;
   --tint: #8a6600;
   --tint-solid: #f2c64b;
   --tint-text: #302600;
@@ -23,6 +24,7 @@
     --muted: #aaa99f;
     --ghost: #85857c;
     --line: #363632;
+    --dialog-button-border: #92928a;
     --tint: #edc452;
     --tint-solid: #edc452;
     --tint-text: #302600;

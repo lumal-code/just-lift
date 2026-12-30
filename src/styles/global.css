@@ -92,33 +92,29 @@ main {
   margin-bottom: 20px;
   font-size: 2.375rem;
 }
-.search {
+.history-content {
+  padding: 7px 16px calc(100px + var(--safe-bottom));
+}
+.in-progress-list {
+  display: grid;
+  gap: 12px;
+}
+.draft-row {
+  background: var(--paper);
+  border: 2px solid var(--tint-solid);
+  border-radius: 13px;
+}
+.draft-actions {
   display: flex;
-  gap: 8px;
-  align-items: center;
-  border-radius: 10px;
-  padding: 0 11px;
-  color: var(--muted);
-  background: var(--field);
+  flex-direction: column;
+  flex-shrink: 0;
+  border-left: 1px solid var(--line);
+  margin: 8px 0 8px 12px;
+  padding: 0 6px;
 }
-.search svg {
-  width: 19px;
-  height: 19px;
-}
-.search input {
-  border: 0;
-  background: transparent;
-  width: 100%;
-  min-width: 0;
-  min-height: 44px;
-  font-size: 1.0625rem;
-}
-.search input::placeholder {
-  color: var(--muted);
-  opacity: 1;
-}
-.history-groups {
-  padding: 27px 16px 115px;
+.draft-actions button {
+  font-size: 0.875rem;
+  padding: 8px 10px;
 }
 .history-groups section + section {
   margin-top: 29px;
@@ -368,23 +364,7 @@ main {
   display: flex;
   flex-direction: column;
   flex: 1;
-  padding: 10px 24px calc(24px + var(--safe-bottom));
-}
-.editor-content textarea {
-  display: block;
-  width: 100%;
-  flex: 1;
-  min-height: 48dvh;
-  background: transparent;
-  border: 0;
-  resize: vertical;
-  font-size: 1.1875rem;
-  line-height: 1.7;
-  padding: 6px 0;
-}
-.editor-content textarea::placeholder {
-  color: var(--ghost);
-  opacity: 1;
+  padding: 0 24px calc(24px + var(--safe-bottom));
 }
 .editor-hint {
   color: var(--muted);
@@ -412,13 +392,7 @@ main {
   background: var(--paper);
 }
 .workout-content {
-  padding: 6px 24px calc(80px + var(--safe-bottom));
-}
-.session-date {
-  color: var(--muted);
-  text-align: center;
-  font-size: 0.75rem;
-  margin: 2px 0 27px;
+  padding: 0 24px calc(80px + var(--safe-bottom));
 }
 .workout-content h1 {
   font-size: 2rem;
@@ -506,6 +480,14 @@ dialog h2 {
   margin-top: 16px;
   width: 100%;
 }
+.dialog-actions button {
+  border: 1px solid var(--dialog-button-border);
+  border-radius: 8px;
+}
+.dialog-actions button:focus-visible {
+  outline: none;
+  background: var(--field);
+}
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
@@ -589,7 +571,7 @@ dialog h2 {
   }
 }
 .backup-reminder {
-  margin: -85px 16px 110px;
+  margin: 24px 0 0;
   border: 1px solid var(--line);
   border-radius: 12px;
   padding: 10px 8px 10px 15px;
@@ -600,6 +582,8 @@ dialog h2 {
 }
 .backup-reminder > div {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .backup-reminder strong {
   font-size: 0.8125rem;
@@ -613,61 +597,163 @@ dialog h2 {
   font-size: 0.8125rem;
 }
 
-/* The textarea owns all typing, selection, and undo. The matching mirror only
-   paints historical hints into empty lines and never receives pointer events. */
+/* Keep page scrolling inside the app, with an opaque safe-area toolbar.
+   This avoids content sliding under the standalone Safari scroll edge. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+.app-shell {
+  height: 100dvh;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  scroll-padding-top: calc(76px + env(safe-area-inset-top, 0px));
+}
+main:has(> .toolbar) {
+  padding-top: 0;
+}
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  min-height: calc(60px + env(safe-area-inset-top, 0px));
+  padding-top: calc(4px + env(safe-area-inset-top, 0px));
+  background: var(--bg);
+}
+.workout-page .toolbar {
+  background: var(--paper);
+}
 .note-editor {
   position: relative;
-  min-height: 65dvh;
-}
-.note-editor textarea,
-.note-mirror {
-  margin: 0;
   width: 100%;
+  min-height: 65dvh;
+  margin: 0;
   padding: 0;
   border: 0;
-  font: inherit;
-  font-size: 1.1875rem;
-  line-height: 1.8;
-  letter-spacing: normal;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  tab-size: 4;
-}
-.note-editor textarea {
-  display: block;
-  position: relative;
-  z-index: 1;
-  min-height: 65dvh;
-  resize: none;
-  overflow: hidden;
-  background: transparent;
   border-radius: 0;
+  background: transparent;
+  font-size: 1.125rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   caret-color: var(--tint);
+  -webkit-user-select: text;
+  user-select: text;
 }
-.note-editor textarea:focus,
-.note-editor textarea:focus-visible,
-.editor-content textarea:focus,
-.editor-content textarea:focus-visible {
+.note-editor:focus,
+.note-editor:focus-visible {
   outline: none;
   box-shadow: none;
 }
-.note-mirror {
+.note-line {
+  position: relative;
+  min-height: 1.7em;
+}
+.note-title {
+  font-size: 2rem;
+  font-weight: 750;
+  line-height: 1.25;
+  min-height: 1.25em;
+  letter-spacing: -0.6px;
+  margin-bottom: 16px;
+}
+.note-exercise {
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+.note-set {
+  padding-left: 2ch;
+}
+.note-ghost::before {
+  content: attr(data-ghost);
   position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
+  left: 2ch;
+  text-indent: 0;
+  font-size: 1.125rem;
+  font-weight: 400;
+  color: var(--ghost);
+  pointer-events: none;
+  user-select: none;
+}
+.note-editor-surface {
+  position: relative;
+  flex: 1;
+}
+.note-placeholder {
+  position: absolute;
+  inset: 0;
+  font-size: 1.125rem;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   color: transparent;
   pointer-events: none;
   user-select: none;
 }
-.note-ghost {
-  position: absolute;
-  max-width: 100%;
-  white-space: nowrap;
-  overflow: hidden;
+.note-placeholder-line {
   color: var(--ghost);
+  pointer-events: auto;
+  cursor: text;
 }
-.editor-content textarea {
-  resize: none;
-  border-radius: 0;
+.editor-content .note-editor {
+  flex: 1;
+  min-height: 48dvh;
+}
+
+.workout-page .toolbar,
+.editor-page .toolbar {
+  min-height: calc(44px + env(safe-area-inset-top, 0px));
+  padding: env(safe-area-inset-top, 0px) 12px 0 6px;
+}
+.workout-page .toolbar-title,
+.editor-page .toolbar-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.tracker-list {
+  display: grid;
+  gap: 10px;
+}
+.tracker-card {
+  background: var(--paper);
+  border-radius: 13px;
+  padding: 0 18px;
+}
+.tracker-card summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 60px;
+  cursor: pointer;
+}
+.tracker-card summary > span {
+  color: var(--muted);
+}
+.tracker-card ol {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 12px;
+}
+.tracker-card li {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+  font-size: 0.875rem;
+}
+.tracker-card time {
+  color: var(--muted);
+}
+
+.tracker-card strong,
+.tracker-card summary > span,
+.tracker-card li > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }

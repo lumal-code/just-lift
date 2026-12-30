@@ -51,6 +51,19 @@ export interface Dataset {
   sessions: WorkoutSession[];
   exerciseResults: ExerciseResult[];
   setResults: SetResult[];
+  measurements: Measurement[];
+}
+export interface Measurement {
+  id: string;
+  sessionId: string;
+  name: string;
+  normalizedName: string;
+  trackerIndex: number;
+  readingIndex: number;
+  value: number;
+  valueText: string;
+  unit: string;
+  recordedAt: string;
 }
 export const emptyDataset = (): Dataset => ({
   templates: [],
@@ -58,4 +71,5 @@ export const emptyDataset = (): Dataset => ({
   sessions: [],
   exerciseResults: [],
   setResults: [],
+  measurements: [],
 });

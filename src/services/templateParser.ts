@@ -7,9 +7,12 @@ export type ParsedExercise = {
   setCount: number;
   orderIndex: number;
 };
-export function parseTemplate(raw: string): { title: string; exercises: ParsedExercise[] } {
+export function parseTemplate(
+  raw: string,
+  legacy = false,
+): { title: string; exercises: ParsedExercise[] } {
   if (!raw.trim()) throw new Error('Add a workout title on the first line.');
-  const parsed = parseWorkoutNote(raw);
+  const parsed = parseWorkoutNote(raw, legacy);
   return {
     title: parsed.title,
     exercises: parsed.exercises.map((exercise) => ({

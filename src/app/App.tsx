@@ -7,7 +7,7 @@ import {
   type WorkoutTemplate,
   type WorkoutSession,
 } from '../db/schema';
-import { startSession } from '../services/workouts';
+import { finishSession, startSession } from '../services/workouts';
 import { useNavigation } from './navigation';
 import { Dialog, Icon, type DialogConfig } from '../features/shared';
 import { History } from '../features/History';
@@ -164,6 +164,14 @@ export function App() {
             compose={() => go({ name: 'picker' })}
             settings={() => go({ name: 'settings' })}
             remove={remove}
+            finish={async (session) => {
+              try {
+                await finishSession(session.id);
+                await refresh();
+              } catch (error) {
+                report(error);
+              }
+            }}
           />
         )}
         {view.name === 'picker' && (

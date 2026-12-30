@@ -3,6 +3,7 @@ import type { Dataset, WorkoutTemplate } from '../db/schema';
 import { parseTemplate } from '../services/templateParser';
 import { saveTemplate } from '../services/workouts';
 import { Header, Icon, Overflow } from './shared';
+import { NoteEditor } from './NoteEditor';
 export function TemplatePicker({
   data,
   back,
@@ -177,20 +178,18 @@ export function TemplateEditor({
         </button>
       </Header>
       <div className="editor-content">
-        <textarea
-          aria-label="Workout template"
+        <NoteEditor
+          label="Workout template"
           autoFocus
-          placeholder={'Workout name\nIncline db bench 2\nPull up'}
+          placeholder={'Workout name\nExercise 1\nExercise 2'}
           value={text}
-          onChange={(e) => {
-            setText(e.target.value);
+          onChange={(value) => {
+            setText(value);
             setStatus('');
           }}
-          autoCapitalize="sentences"
-          spellCheck={false}
         />
         <p className="editor-hint">
-          Write your exercises. Add a set count if you want, like “Incline db bench 2”.
+          Return after an exercise adds a set. Backspace on an empty set line moves left.
         </p>
         {text && error && (
           <p role="alert" className="inline-error">

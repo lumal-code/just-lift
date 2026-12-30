@@ -9,7 +9,9 @@ export function previousSets(
       (s) => s.status === 'completed' && s.id !== session.id && s.startedAt < session.startedAt,
     )
     .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
-  const find = (byId: boolean) => {
+  const collect = (byId: boolean) => {
+    const values: Record<number, string> = {};
+    let matched = false;
     for (const s of prior) {
       const result = data.exerciseResults
         .filter((e) => e.sessionId === s.id)
@@ -19,13 +21,14 @@ export function previousSets(
             ? e.templateExerciseId === exercise.templateExerciseId
             : e.normalizedNameSnapshot === exercise.normalizedNameSnapshot,
         );
-      if (result) return result;
+      if (!result) continue;
+      matched = true;
+      for (const set of data.setResults.filter((set) => set.exerciseResultId === result.id)) {
+        if (values[set.setIndex] === undefined && set.rawEntry.trim())
+          values[set.setIndex] = set.rawEntry;
+      }
     }
+    return matched ? values : undefined;
   };
-  const result = (exercise.templateExerciseId ? find(true) : undefined) ?? find(false);
-  return Object.fromEntries(
-    data.setResults
-      .filter((s) => s.exerciseResultId === result?.id)
-      .map((s) => [s.setIndex, s.rawEntry]),
-  );
+  return (exercise.templateExerciseId ? collect(true) : undefined) ?? collect(false) ?? {};
 }

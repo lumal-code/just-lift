@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { expectNote } from './editor-helpers';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve, extname } from 'node:path';
@@ -66,7 +67,7 @@ test('a waiting update defers during set editing and preserves committed data af
     await note.blur();
     await expect(update).toBeEnabled();
     await Promise.all([page.waitForEvent('load'), update.click()]);
-    await expect(note).toHaveValue('Update test\nBench 3\n75x8\n80x8\n');
+    await expectNote(note, 'Update test\nBench 3\n75x8\n80x8\n');
     await expect(update).toHaveCount(0);
   } finally {
     await new Promise<void>((resolve, reject) =>

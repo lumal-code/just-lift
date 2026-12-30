@@ -3,6 +3,8 @@ import type { Dataset } from '../db/schema';
 import { SCHEMA_VERSION } from '../db/migrations';
 import { normalizeName, parseTemplate } from './templateParser';
 import { parseSetEntry } from './setEntryParser';
+import { parseMeasurement } from './trackerEntry';
+import { upgradeDataset } from './upgradeDataset';
 import { parseWorkoutNote } from './workoutNote';
 export interface Backup extends Dataset {
   schemaVersion: number;
@@ -33,11 +35,16 @@ function integer(value: unknown, min: number, max: number) {
     fail('invalid count or position.');
 }
 export function validateBackup(value: unknown): Backup {
-  const b = record(value);
+  const b = { ...record(value) };
   if (typeof b.schemaVersion === 'number' && b.schemaVersion > SCHEMA_VERSION)
     throw new Error('This backup is from a newer LiftNote version. Update the app first.');
-  if (b.schemaVersion !== 1 && b.schemaVersion !== SCHEMA_VERSION)
+  if (
+    ![1, 2, SCHEMA_VERSION].includes(Number(b.schemaVersion)) ||
+    typeof b.schemaVersion !== 'number'
+  )
     fail('unsupported schema version.');
+  const legacy = b.schemaVersion !== SCHEMA_VERSION;
+  if (legacy) b.measurements = [];
   date(b.exportedAt);
   const names = [
     'templates',
@@ -45,6 +52,7 @@ export function validateBackup(value: unknown): Backup {
     'sessions',
     'exerciseResults',
     'setResults',
+    'measurements',
   ] as const;
   const ids: Record<string, Set<unknown>> = {};
   for (const name of names) {
@@ -84,7 +92,7 @@ export function validateBackup(value: unknown): Backup {
     positions.add(key);
   }
   for (const t of backup.templates) {
-    const parsed = parseTemplate(t.rawText);
+    const parsed = parseTemplate(t.rawText, legacy);
     const stored = backup.templateExercises
       .filter((e) => e.templateId === t.id)
       .sort((a, b) => a.orderIndex - b.orderIndex);
@@ -131,8 +139,8 @@ export function validateBackup(value: unknown): Backup {
   for (const s of backup.sessions) {
     const parsed =
       s.noteText === undefined
-        ? parseTemplate(s.templateTextSnapshot)
-        : parseWorkoutNote(s.noteText);
+        ? parseTemplate(s.templateTextSnapshot, legacy)
+        : parseWorkoutNote(s.noteText, legacy);
     const stored = backup.exerciseResults
       .filter((e) => e.sessionId === s.id)
       .sort((a, b) => a.orderIndex - b.orderIndex);
@@ -172,7 +180,7 @@ export function validateBackup(value: unknown): Backup {
   }
   for (const session of backup.sessions) {
     if (session.noteText === undefined) continue;
-    const parsed = parseWorkoutNote(session.noteText);
+    const parsed = parseWorkoutNote(session.noteText, legacy);
     const stored = backup.exerciseResults
       .filter((e) => e.sessionId === session.id)
       .sort((a, b) => a.orderIndex - b.orderIndex);
@@ -191,6 +199,57 @@ export function validateBackup(value: unknown): Backup {
         fail('note text and set records disagree.');
     }
   }
+  for (const measurement of backup.measurements) {
+    parent('sessions', measurement.sessionId);
+    string(measurement.name);
+    string(measurement.normalizedName);
+    string(measurement.valueText);
+    string(measurement.unit);
+    if (!measurement.name.trim() || measurement.normalizedName !== normalizeName(measurement.name))
+      fail('invalid tracker name.');
+    integer(measurement.trackerIndex, 0, Number.MAX_SAFE_INTEGER);
+    integer(measurement.readingIndex, 0, Number.MAX_SAFE_INTEGER);
+    date(measurement.recordedAt);
+    const parsed = parseMeasurement(`${measurement.valueText} ${measurement.unit}`);
+    if (
+      !parsed ||
+      parsed.value !== measurement.value ||
+      parsed.valueText !== measurement.valueText ||
+      parsed.unit !== measurement.unit
+    )
+      fail('invalid measurement.');
+    const key = `measurement:${measurement.sessionId}:${measurement.trackerIndex}:${measurement.readingIndex}`;
+    if (positions.has(key)) fail('duplicate measurement position.');
+    positions.add(key);
+  }
+  for (const session of backup.sessions) {
+    const trackers =
+      !legacy && session.noteText !== undefined ? parseWorkoutNote(session.noteText).trackers : [];
+    const expected = trackers.flatMap((tracker, trackerIndex) =>
+      tracker.readings.map((reading, readingIndex) => ({
+        name: tracker.name,
+        normalizedName: tracker.normalizedName,
+        trackerIndex,
+        readingIndex,
+        value: reading.value,
+        valueText: reading.valueText,
+        unit: reading.unit,
+        recordedAt: session.startedAt,
+      })),
+    );
+    const stored = backup.measurements
+      .filter((measurement) => measurement.sessionId === session.id)
+      .sort((a, b) => a.trackerIndex - b.trackerIndex || a.readingIndex - b.readingIndex);
+    if (
+      stored.length !== expected.length ||
+      expected.some((value, index) =>
+        Object.entries(value).some(
+          ([key, field]) => stored[index][key as keyof typeof value] !== field,
+        ),
+      )
+    )
+      fail('note text and measurements disagree.');
+  }
   return backup;
 }
 export async function createBackup(database = db): Promise<Backup> {
@@ -201,7 +260,8 @@ export async function createBackup(database = db): Promise<Backup> {
   };
 }
 export async function replaceBackup(value: unknown, database: LiftDatabase = db) {
-  const backup = validateBackup(value);
+  const validated = validateBackup(value);
+  const backup = validated.schemaVersion < SCHEMA_VERSION ? upgradeDataset(validated) : validated;
   await database.transaction('rw', database.tables, async () => {
     for (const table of database.tables) await table.clear();
     await database.templates.bulkAdd(backup.templates);
@@ -209,6 +269,7 @@ export async function replaceBackup(value: unknown, database: LiftDatabase = db)
     await database.sessions.bulkAdd(backup.sessions);
     await database.exerciseResults.bulkAdd(backup.exerciseResults);
     await database.setResults.bulkAdd(backup.setResults);
+    await database.measurements.bulkAdd(backup.measurements);
   });
 }
 export async function exportBackup(snapshot?: Dataset) {

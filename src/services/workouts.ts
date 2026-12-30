@@ -1,7 +1,13 @@
-import { db } from '../db/database';
+import { db, readDataset } from '../db/database';
 import type { WorkoutTemplate, WorkoutSession, ExerciseResult, SetResult } from '../db/schema';
+import { noteRecords } from './noteRecords';
 import { parseTemplate, reconcileExercises } from './templateParser';
-import { parseWorkoutNote, startWorkoutNote } from './workoutNote';
+import {
+  noteExpectations,
+  parseWorkoutNote,
+  revealSetLines,
+  startWorkoutNote,
+} from './workoutNote';
 export async function saveTemplate(rawText: string, existing?: WorkoutTemplate) {
   const parsed = parseTemplate(rawText);
   const now = new Date().toISOString();
@@ -24,14 +30,28 @@ export async function saveTemplate(rawText: string, existing?: WorkoutTemplate) 
   });
   return template;
 }
-export async function startSession(template: WorkoutTemplate) {
+export async function finishSession(sessionId: string) {
+  await db.transaction('rw', db.sessions, async () => {
+    const session = await db.sessions.get(sessionId);
+    if (!session) throw new Error('This workout is no longer available.');
+    if (session.status === 'draft')
+      await db.sessions.update(sessionId, {
+        status: 'completed',
+        finishedAt: new Date().toISOString(),
+      });
+  });
+}
+export async function startSession(template: WorkoutTemplate): Promise<WorkoutSession> {
   return db.transaction(
     'rw',
-    db.templates,
-    db.templateExercises,
-    db.sessions,
-    db.exerciseResults,
-    db.setResults,
+    [
+      db.templates,
+      db.templateExercises,
+      db.sessions,
+      db.exerciseResults,
+      db.setResults,
+      db.measurements,
+    ],
     async () => {
       const source = await db.templates.get(template.id);
       if (!source || source.isArchived)
@@ -60,6 +80,8 @@ export async function startSession(template: WorkoutTemplate) {
       }));
       session.noteText = startWorkoutNote(source.rawText);
       const parsed = parseWorkoutNote(session.noteText);
+      for (const result of results)
+        result.plannedSetCount = parsed.exercises[result.orderIndex].plannedSetCount;
       const sets: SetResult[] = parsed.exercises.flatMap((exercise) =>
         exercise.sets.map((set) => ({
           ...set.entry,
@@ -74,6 +96,22 @@ export async function startSession(template: WorkoutTemplate) {
       await db.sessions.add(session);
       await db.exerciseResults.bulkAdd(results);
       await db.setResults.bulkAdd(sets);
+      const measurements = noteRecords(
+        session,
+        session.noteText,
+        results,
+        sets,
+        [],
+        session.startedAt,
+      ).measurements;
+      await db.measurements.bulkAdd(measurements);
+      session.noteText = revealSetLines(
+        session.noteText,
+        noteExpectations(await readDataset(), session, session.noteText),
+        undefined,
+        true,
+      ).text;
+      await db.sessions.update(session.id, { noteText: session.noteText });
       await db.templates.update(template.id, { lastUsedAt: session.startedAt });
       return session;
     },

@@ -6,8 +6,10 @@ import type {
   WorkoutSession,
   ExerciseResult,
   SetResult,
+  Measurement,
 } from './schema';
-import { versionOneStores } from './migrations';
+import { versionOneStores, versionThreeStores } from './migrations';
+import { upgradeDataset } from '../services/upgradeDataset';
 import { renderWorkoutNote } from '../services/workoutNote';
 
 export class LiftDatabase extends Dexie {
@@ -16,6 +18,7 @@ export class LiftDatabase extends Dexie {
   sessions!: Table<WorkoutSession>;
   exerciseResults!: Table<ExerciseResult>;
   setResults!: Table<SetResult>;
+  measurements!: Table<Measurement>;
   constructor(name = 'liftnote') {
     super(name);
     this.version(1).stores(versionOneStores);
@@ -35,6 +38,23 @@ export class LiftDatabase extends Dexie {
           });
         }
       });
+    this.version(3)
+      .stores(versionThreeStores)
+      .upgrade(async (transaction) => {
+        const data = {} as Dataset;
+        for (const name of Object.keys(versionThreeStores) as (keyof Dataset)[])
+          Object.assign(data, { [name]: await transaction.table(name).toArray() });
+        const upgraded = upgradeDataset(data);
+        for (const name of [
+          'templateExercises',
+          'exerciseResults',
+          'setResults',
+          'measurements',
+        ] as const) {
+          await transaction.table(name).clear();
+          await transaction.table(name).bulkPut(upgraded[name]);
+        }
+      });
   }
 }
 export const db = new LiftDatabase();
@@ -45,6 +65,7 @@ export async function readDataset(database = db): Promise<Dataset> {
     sessions: await database.sessions.toArray(),
     exerciseResults: await database.exerciseResults.toArray(),
     setResults: await database.setResults.toArray(),
+    measurements: await database.measurements.toArray(),
   }));
 }
 export async function deleteSession(id: string, database = db) {
@@ -53,9 +74,11 @@ export async function deleteSession(id: string, database = db) {
     database.sessions,
     database.exerciseResults,
     database.setResults,
+    database.measurements,
     async () => {
       await database.setResults.where('sessionId').equals(id).delete();
       await database.exerciseResults.where('sessionId').equals(id).delete();
+      await database.measurements.where('sessionId').equals(id).delete();
       await database.sessions.delete(id);
     },
   );

@@ -1,4 +1,4 @@
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { db, readDataset } from '../db/database';
@@ -11,7 +11,7 @@ import { TemplateEditor } from './Templates';
 beforeEach(async () => {
   await replaceBackup({ ...fixture(), schemaVersion: 1, exportedAt: new Date().toISOString() });
 });
-it('uses one textarea and never saves a visible ghost as entered text', async () => {
+it('uses one editable note and never saves a visible ghost as entered text', async () => {
   const session = await startSession(fixture().templates[0]);
   const data = await readDataset();
   render(
@@ -27,11 +27,12 @@ it('uses one textarea and never saves a visible ghost as entered text', async ()
   );
   const note = screen.getByRole('textbox', { name: 'Workout note' });
   expect(screen.getAllByRole('textbox')).toHaveLength(1);
-  expect(note).not.toHaveValue(expect.stringContaining('75x8'));
-  expect(screen.getByText('75x8')).toHaveClass('note-ghost');
+  expect(note.textContent).not.toContain('75x8');
+  expect(note.querySelector('[data-ghost="75x8"]')).toBeInTheDocument();
   await userEvent.click(note);
   expect(await db.setResults.where('sessionId').equals(session.id).count()).toBe(0);
-  fireEvent.change(note, { target: { value: 'Upper Day\nBench 3\n80x8\nCurl\n15\n' } });
+  note.textContent = 'Upper Day\nBench 3\n80x8\nCurl\n15\n';
+  fireEvent.input(note);
   await waitFor(async () =>
     expect(await db.setResults.where('sessionId').equals(session.id).count()).toBe(2),
   );
@@ -39,7 +40,7 @@ it('uses one textarea and never saves a visible ghost as entered text', async ()
   const sets = await db.setResults.where('sessionId').equals(session.id).toArray();
   expect(sets.map((s) => s.rawEntry).sort()).toEqual(['0x15', '80x8']);
 });
-it('saves edits to labels and latest text on Done without changing the completion date', async () => {
+it('saves new set entries and finishes the reopened workout on Done', async () => {
   const data = await readDataset();
   const home = vi.fn();
   const report = vi.fn();
@@ -54,16 +55,16 @@ it('saves edits to labels and latest text on Done without changing the completio
       dirty={vi.fn()}
     />,
   );
-  fireEvent.change(screen.getByRole('textbox'), {
-    target: { value: 'Renamed day\nIncline db bench 2\n15' },
-  });
+  screen.getByRole('textbox').textContent = 'Renamed day\nIncline db bench 2\n15';
+  fireEvent.input(screen.getByRole('textbox'));
   await userEvent.click(screen.getByRole('button', { name: 'Done' }));
   await waitFor(() => expect(home).toHaveBeenCalled());
   expect(report).not.toHaveBeenCalled();
   expect(await db.sessions.get(data.sessions[0].id)).toMatchObject({
     titleSnapshot: 'Renamed day',
-    noteText: 'Renamed day\nIncline db bench 2\n15',
-    finishedAt: data.sessions[0].finishedAt,
+    noteText: 'Renamed day\nIncline db bench 2\n  15',
+    finishedAt: expect.any(String),
+    status: 'completed',
   });
   expect((await db.exerciseResults.toArray())[0]).toMatchObject({
     id: data.exerciseResults[0].id,
@@ -71,9 +72,11 @@ it('saves edits to labels and latest text on Done without changing the completio
     displayNameSnapshot: 'Incline db bench',
   });
 });
-it('accepts optional counts and plain exercise names in the template editor', async () => {
+it('accepts plain exercise names without asking for set counts', async () => {
   render(<TemplateEditor back={vi.fn()} saved={vi.fn()} refresh={vi.fn()} report={vi.fn()} />);
-  await userEvent.type(screen.getByRole('textbox'), 'Day{Enter}Incline db bench 2{Enter}Pull up');
+  screen.getByRole('textbox').textContent = 'Day\nIncline db bench\nPull up';
+  fireEvent.input(screen.getByRole('textbox'));
+  expect(screen.queryByText(/set count/)).toBeNull();
   expect(screen.getByRole('button', { name: 'Save' })).toBeEnabled();
   expect(screen.queryByRole('alert')).toBeNull();
 });
@@ -88,30 +91,45 @@ it('flushes valid existing template changes when leaving before debounce', async
       report={report}
     />,
   );
-  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Day\nBench 4' } });
+  screen.getByRole('textbox').textContent = 'Day\nBench 4';
+  fireEvent.input(screen.getByRole('textbox'));
   view.unmount();
   await waitFor(async () =>
     expect((await db.templates.get(fixture().templates[0].id))?.title).toBe('Day'),
   );
   expect(report).not.toHaveBeenCalled();
 });
-it('searches by title, exercise, and set entry', async () => {
+it('separates drafts from completed workouts and offers direct management without search', async () => {
+  const data = fixture();
+  const draft = {
+    ...data.sessions[0],
+    id: 'draft',
+    status: 'draft' as const,
+    finishedAt: null,
+    titleSnapshot: 'Current workout',
+  };
+  data.sessions.push(draft);
+  const open = vi.fn();
+  const finish = vi.fn().mockResolvedValue(undefined);
+  const remove = vi.fn();
   render(
     <History
-      data={fixture()}
-      open={vi.fn()}
+      data={data}
+      open={open}
       compose={vi.fn()}
       settings={vi.fn()}
-      remove={vi.fn()}
+      remove={remove}
+      finish={finish}
     />,
   );
-  const input = screen.getByRole('searchbox');
-  for (const text of ['Upper', 'bench', '75x8']) {
-    await userEvent.clear(input);
-    await userEvent.type(input, text);
-    expect(screen.getByText('Upper Day')).toBeVisible();
-  }
-  await userEvent.clear(input);
-  await userEvent.type(input, 'missing');
-  expect(screen.getByText('No workouts found')).toBeVisible();
+  expect(screen.queryByRole('searchbox')).toBeNull();
+  const active = screen.getByRole('region', { name: 'In Progress' });
+  expect(active).toHaveTextContent('Current workout');
+  expect(active).not.toHaveTextContent('Upper Day');
+  await userEvent.click(screen.getByRole('button', { name: /Current workout/ }));
+  expect(open).toHaveBeenCalledWith(draft);
+  await userEvent.click(screen.getByRole('button', { name: /^Finish$/ }));
+  expect(finish).toHaveBeenCalledWith(draft);
+  await userEvent.click(within(active).getByRole('button', { name: /^Delete$/ }));
+  expect(remove).toHaveBeenCalledWith(draft);
 });

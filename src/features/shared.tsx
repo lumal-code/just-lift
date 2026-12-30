@@ -2,19 +2,13 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 export function Icon({
   name,
 }: {
-  name: 'compose' | 'search' | 'more' | 'back' | 'plus' | 'note' | 'close' | 'arrow';
+  name: 'compose' | 'more' | 'back' | 'plus' | 'note' | 'close' | 'arrow';
 }) {
   const paths = {
     compose: (
       <>
         <path d="M14 5H5v14h14v-9" />
         <path d="m12 12 8-8-2-2-8 8-1 4z" />
-      </>
-    ),
-    search: (
-      <>
-        <circle cx="10.5" cy="10.5" r="6.5" />
-        <path d="m16 16 5 5" />
       </>
     ),
     more: (
@@ -157,8 +151,29 @@ export function Dialog({
   );
 }
 export function Overflow({ label, children }: { label: string; children: ReactNode }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  useEffect(() => {
+    const outside = (event: Event) => {
+      if (event.target instanceof Node && !ref.current?.contains(event.target))
+        ref.current?.removeAttribute('open');
+    };
+    const escape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && ref.current?.open) {
+        ref.current.removeAttribute('open');
+        ref.current.querySelector('summary')?.focus();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('focusin', outside);
+    document.addEventListener('keydown', escape);
+    return () => {
+      document.removeEventListener('pointerdown', outside);
+      document.removeEventListener('focusin', outside);
+      document.removeEventListener('keydown', escape);
+    };
+  }, []);
   return (
-    <details className="overflow">
+    <details ref={ref} className="overflow">
       <summary aria-label={label}>
         <Icon name="more" />
       </summary>

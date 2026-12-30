@@ -1,10 +1,15 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Dataset, WorkoutSession } from '../db/schema';
-import { db } from '../db/database';
-import { previousSets } from '../services/previousSetLookup';
-import { matchNoteExercises, parseWorkoutNote, sessionNote } from '../services/workoutNote';
+import { finishSession } from '../services/workouts';
+import {
+  noteExpectations,
+  parseWorkoutNote,
+  revealSetLines,
+  sessionNote,
+} from '../services/workoutNote';
 import { saveWorkoutNote } from '../services/saveWorkoutNote';
 import { Header } from './shared';
+import { NoteEditor } from './NoteEditor';
 
 export function Workout({
   data,
@@ -23,12 +28,20 @@ export function Workout({
   report: (e: unknown) => void;
   dirty: (key: string, value: boolean) => void;
 }) {
-  const [text, setText] = useState(() => sessionNote(data, session));
+  const originalText = useRef(sessionNote(data, session));
+  const [text, setText] = useState(() =>
+    session.status === 'draft'
+      ? revealSetLines(
+          originalText.current,
+          noteExpectations(data, session, originalText.current),
+          undefined,
+          true,
+        ).text
+      : originalText.current,
+  );
   const [saving, setSaving] = useState(false);
-  const [caretLine, setCaretLine] = useState(-1);
-  const input = useRef<HTMLTextAreaElement>(null);
   const latest = useRef(text);
-  const saved = useRef(text);
+  const saved = useRef(originalText.current);
   const focused = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const queue = useRef(Promise.resolve());
@@ -71,16 +84,21 @@ export function Workout({
       }
     };
     const scroll = () => {
-      const field = input.current;
+      const field = document.querySelector<HTMLElement>('[aria-label="Workout note"]');
       const viewport = window.visualViewport;
-      if (!focused.current || !field || !viewport) return;
-      const line = field.value.slice(0, field.selectionStart).split('\n').length - 1;
-      const rect = field.previousElementSibling?.children.item(line)?.getBoundingClientRect();
+      const selection = window.getSelection();
+      if (!focused.current || !field || !viewport || !selection?.focusNode) return;
+      const node = selection.focusNode;
+      const line = (node instanceof Element ? node : node.parentElement)?.closest('.note-line');
+      const rect = line?.getBoundingClientRect();
       if (!rect) return;
       const bottom = viewport.offsetTop + viewport.height - 24;
-      if (rect.bottom > bottom) window.scrollBy(0, rect.bottom - bottom);
-      else if (rect.top < viewport.offsetTop + 12)
-        window.scrollBy(0, rect.top - viewport.offsetTop - 12);
+      const scroller = field.closest('.app-shell');
+      const top =
+        document.querySelector('.toolbar')?.getBoundingClientRect().bottom ??
+        viewport.offsetTop + 76;
+      if (rect.bottom > bottom) scroller?.scrollBy(0, rect.bottom - bottom);
+      else if (rect.top < top) scroller?.scrollBy(0, rect.top - top);
     };
     window.addEventListener('pagehide', flush);
     window.addEventListener('beforeunload', unload);
@@ -91,42 +109,21 @@ export function Workout({
       window.visualViewport?.removeEventListener('resize', scroll);
     };
   }, [persist, report]);
-  useLayoutEffect(() => {
-    const field = input.current;
-    if (!field) return;
-    const resize = () => {
-      field.style.height = '0px';
-      field.style.height = `${field.scrollHeight}px`;
-    };
-    resize();
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(resize);
-    if (field.previousElementSibling) observer?.observe(field.previousElementSibling);
-    window.addEventListener('resize', resize);
-    return () => {
-      observer?.disconnect();
-      window.removeEventListener('resize', resize);
-    };
-  }, [text]);
   const parsed = parseWorkoutNote(text);
-  const original = history.current.exerciseResults.filter((e) => e.sessionId === session.id);
-  const matches = matchNoteExercises(parsed.exercises, original);
+  const expected = noteExpectations(history.current, session, text);
   const hints = new Map<number, string>();
+  const exampleLines = new Set<number>();
   for (const slot of parsed.slots) {
-    // A blank paragraph is just whitespace; only suggest a set immediately below
-    // a label/set or on the blank line where the user is currently typing.
-    if (!parsed.lines[slot.lineIndex - 1]?.trim() && slot.lineIndex !== caretLine) continue;
-    const exercise = parsed.exercises[slot.exerciseIndex];
-    const old = matches[slot.exerciseIndex];
-    const ghost = previousSets(history.current, session, {
-      id: old?.id ?? '',
-      sessionId: session.id,
-      templateExerciseId: old?.templateExerciseId ?? null,
-      displayNameSnapshot: exercise.displayName,
-      normalizedNameSnapshot: exercise.normalizedName,
-      plannedSetCount: exercise.plannedSetCount,
-      orderIndex: exercise.orderIndex,
-    })[slot.setIndex];
+    const ghost = expected[slot.exerciseIndex]?.[slot.setIndex];
     if (ghost) hints.set(slot.lineIndex, ghost);
+    else if (
+      slot.setIndex === 0 &&
+      !Object.keys(expected[slot.exerciseIndex] ?? {}).length &&
+      !parsed.exercises[slot.exerciseIndex].sets.length
+    ) {
+      hints.set(slot.lineIndex, '999x9');
+      exampleLines.add(slot.lineIndex);
+    }
   }
   const leave = async (finish: boolean) => {
     if (saving) return;
@@ -135,11 +132,7 @@ export function Workout({
       clearTimeout(timer.current);
       focused.current = false;
       await persist(latest.current);
-      if (finish && session.status === 'draft')
-        await db.sessions.update(session.id, {
-          status: 'completed',
-          finishedAt: new Date().toISOString(),
-        });
+      if (finish) await finishSession(session.id);
       await refresh();
       if (finish) home();
       else back();
@@ -150,68 +143,74 @@ export function Workout({
   };
   return (
     <main className="workout-page">
-      <Header back={() => void leave(false)} title="">
+      <Header
+        back={() => void leave(false)}
+        title={new Date(session.startedAt).toLocaleDateString([], {
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric',
+        })}
+      >
         <button disabled={saving} onClick={() => void leave(true)}>
           Done
         </button>
       </Header>
       <div className="workout-content">
-        <p className="session-date">
-          {new Date(session.startedAt).toLocaleString([], {
-            month: 'long',
-            day: 'numeric',
-            year: 'numeric',
-          })}
-        </p>
-        <div className="note-editor">
-          <div className="note-mirror" aria-hidden="true">
-            {parsed.lines.map((line, index) => (
-              <span key={index}>
-                {line || <span className="note-ghost">{hints.get(index) || '\u200b'}</span>}
-                {'\n'}
-              </span>
-            ))}
-          </div>
-          <textarea
-            ref={input}
-            aria-label="Workout note"
-            value={text}
-            spellCheck={false}
-            autoCorrect="off"
-            autoCapitalize="off"
-            autoComplete="off"
-            onSelect={(e) =>
-              setCaretLine(
-                e.currentTarget.value.slice(0, e.currentTarget.selectionStart).split('\n').length -
-                  1,
-              )
-            }
-            onFocus={() => {
-              focused.current = true;
-              dirty(key, true);
-            }}
-            onBlur={() => {
-              focused.current = false;
-              void persist(latest.current).catch(report);
-            }}
-            onChange={(e) => {
-              const value = e.currentTarget.value;
-              latest.current = value;
-              setText(value);
-              dirty(key, true);
-              clearTimeout(timer.current);
-              if (
-                (e.nativeEvent as InputEvent).inputType === 'insertLineBreak' ||
-                value.endsWith('\n')
-              )
+        <NoteEditor
+          label="Workout note"
+          indentSets
+          value={text}
+          hints={hints}
+          exampleLines={exampleLines}
+          transform={(snapshot, previous) => {
+            // Grow only the exercise being logged. Inserting/renaming a heading
+            // must never reflow unrelated blocks or steal their set positions.
+            const parsed = parseWorkoutNote(snapshot.text);
+            const line = snapshot.text.slice(0, snapshot.selection.focus).split('\n').length - 1;
+            const owner = parsed.exercises.findIndex((exercise) =>
+              exercise.sets.some((set) => set.lineIndex === line),
+            );
+            if (owner < 0) return snapshot;
+            const changed = new Set([owner]);
+            const result = revealSetLines(
+              snapshot.text,
+              noteExpectations(history.current, session, snapshot.text),
+              changed,
+            );
+            const shift = (offset: number) =>
+              offset +
+              result.insertions
+                .filter((insertion) => insertion.offset < offset)
+                .reduce((sum, insertion) => sum + insertion.length, 0);
+            return {
+              text: result.text,
+              selection: {
+                anchor: shift(snapshot.selection.anchor),
+                focus: shift(snapshot.selection.focus),
+              },
+            };
+          }}
+          onFocus={() => {
+            focused.current = true;
+            dirty(key, true);
+          }}
+          onBlur={() => {
+            focused.current = false;
+            void persist(latest.current).catch(report);
+          }}
+          onChange={(value, inputType) => {
+            latest.current = value;
+            setText(value);
+            dirty(key, true);
+            clearTimeout(timer.current);
+            if (inputType === 'insertLineBreak' || value.endsWith('\n'))
+              void persist(value).catch(report);
+            else
+              timer.current = setTimeout(() => {
                 void persist(value).catch(report);
-              else
-                timer.current = setTimeout(() => {
-                  void persist(value).catch(report);
-                }, 250);
-            }}
-          />
-        </div>
+              }, 250);
+          }}
+        />
       </div>
     </main>
   );

@@ -64,7 +64,7 @@ export function Settings({
               const backup = validateBackup(JSON.parse(await file.text()));
               ask({
                 title: 'Replace all current data?',
-                body: `This backup contains ${backup.templates.length} templates, ${backup.sessions.length} sessions, and ${backup.setResults.length} sets. Current data will be replaced. Export a backup first if you want to keep it.`,
+                body: `This backup contains ${backup.templates.length} templates, ${backup.sessions.length} sessions, ${backup.setResults.length} sets, and ${backup.measurements.length} measurements. Current data will be replaced. Export a backup first if you want to keep it.`,
                 confirmLabel: 'Replace Data',
                 destructive: true,
                 onConfirm: async () => {
@@ -109,7 +109,7 @@ export function Settings({
             onClick={() =>
               ask({
                 title: 'Delete all data?',
-                body: 'All templates, sessions, and sets on this device will be permanently deleted. Export a backup before continuing.',
+                body: 'All templates, sessions, sets, and measurements on this device will be permanently deleted. Export a backup before continuing.',
                 confirmLabel: 'Delete All Data',
                 destructive: true,
                 typed: true,

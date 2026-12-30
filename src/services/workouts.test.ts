@@ -1,8 +1,8 @@
 import { beforeEach, expect, it } from 'vitest';
 import { db, readDataset } from '../db/database';
 import { fixture } from '../test/fixtures';
-import { replaceBackup } from './backupService';
-import { saveTemplate, startSession } from './workouts';
+import { createBackup, replaceBackup, validateBackup } from './backupService';
+import { finishSession, saveTemplate, startSession } from './workouts';
 beforeEach(async () => {
   await replaceBackup({ ...fixture(), schemaVersion: 1, exportedAt: new Date().toISOString() });
 });
@@ -17,12 +17,14 @@ it('starts from a consistent current template and leaves historical snapshots un
     .where('sessionId')
     .equals(session.id)
     .sortBy('orderIndex');
-  expect(results.map((e) => e.plannedSetCount)).toEqual([2, 1]);
+  expect(results.map((e) => e.plannedSetCount)).toEqual([1, 1]);
   expect(results[0].templateExerciseId).toBe(fixture().templateExercises[0].id);
   expect(await db.sessions.get(fixture().sessions[0].id)).toEqual(historical.sessions[0]);
   expect(await db.exerciseResults.get(fixture().exerciseResults[0].id)).toEqual(
     historical.exerciseResults[0],
   );
+  const backup = await createBackup();
+  expect(validateBackup(backup)).toEqual(backup);
 });
 it('rolls back session creation if exercise snapshot persistence fails', async () => {
   const before = await readDataset();
@@ -37,10 +39,10 @@ it('rolls back session creation if exercise snapshot persistence fails', async (
   }
   expect(await readDataset()).toEqual(before);
 });
-it('keeps optional labels as written and consistently parses starter set text', async () => {
+it('omits legacy counts in new workouts and consistently parses starter set text', async () => {
   const template = await saveTemplate('Free day\nBench 2\n15\nCurl');
   const session = await startSession(template);
-  expect(session.noteText).toBe('Free day\n\nBench 2\n15\nCurl\n');
+  expect(session.noteText).toBe('Free day\nBench\n15\nCurl\n');
   expect(session.noteText).not.toContain('Curl 1');
   const results = await db.exerciseResults
     .where('sessionId')
@@ -50,4 +52,22 @@ it('keeps optional labels as written and consistently parses starter set text', 
   expect((await db.setResults.where('sessionId').equals(session.id).toArray())[0].rawEntry).toBe(
     '0x15',
   );
+});
+it('finishes a draft without changing its saved note or sets, and preserves an existing completion time', async () => {
+  const session = await startSession(fixture().templates[0]);
+  const before = await readDataset();
+  await finishSession(session.id);
+  const finished = await db.sessions.get(session.id);
+  expect(finished).toMatchObject({
+    ...session,
+    status: 'completed',
+    finishedAt: expect.any(String),
+  });
+  expect(finished?.finishedAt).toEqual(expect.any(String));
+  expect(finished?.noteText).toBe(session.noteText);
+  const after = await readDataset();
+  expect(after.exerciseResults).toEqual(before.exerciseResults);
+  expect(after.setResults).toEqual(before.setResults);
+  await finishSession(session.id);
+  expect(await db.sessions.get(session.id)).toEqual(finished);
 });
